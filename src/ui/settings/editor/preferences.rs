@@ -94,7 +94,7 @@ impl Default for EditorPreferences {
             horizontal_zoom_reversed: false,
             vertical_navigation: WheelModifier::None,
             vertical_navigation_reversed: false,
-            two_dimensional_scroll: false,
+            two_dimensional_scroll: true,
             paste_position: PastePosition::NotSet,
             default_lyrics: "la".into(),
             default_rap: false,

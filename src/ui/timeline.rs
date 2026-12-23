@@ -56,7 +56,7 @@ pub fn scroll(ui: &Ui, response: &Response, rect: Rect, view: &mut Viewport, zoo
         let direction = if settings.horizontal_zoom_reversed { -1.0 } else { 1.0 };
         view.beat_width = (view.beat_width * (delta.y * direction * 0.002).exp()).clamp(*zoom.start(), *zoom.end());
         view.start = (anchor - f64::from(x - rect.left()) / f64::from(view.beat_width)).max(view.min_start);
-    } else if settings.two_dimensional_scroll && modifiers.is_none() {
+    } else if settings.two_dimensional_scroll && modifiers.is_none() && !settings.horizontal_navigation.matches(modifiers) {
         let horizontal = if settings.horizontal_navigation_reversed { -delta.x } else { delta.x };
         view.start = (view.start - f64::from(horizontal * settings.horizontal_scroll_speed) / f64::from(view.beat_width)).max(view.min_start);
         return if settings.vertical_navigation_reversed { -delta.y } else { delta.y };
