@@ -22,6 +22,7 @@ pub(crate) fn language_row(app: &mut App, ui: &mut Ui) {
                 for language in crate::i18n::Language::all() {
                     if ui.selectable_value(&mut app.preferences.language,language,language.name()).changed() {
                         crate::i18n::set_language(language);
+                        let _ = crate::ui::theme::fonts(ui.ctx());
                     }
                 }
             });

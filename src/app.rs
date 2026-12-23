@@ -216,6 +216,7 @@ impl App {
     ) -> Self {
         egui_extras::install_image_loaders(egui_ctx);
         ui::theme::install(egui_ctx);
+        crate::i18n::set_language(preferences.language);
         let mut error = ui::theme::fonts(egui_ctx).err();
         let settings_path = match rynthvx::settings_store::path("workspace.json") {
             Ok(path) => Some(path),
