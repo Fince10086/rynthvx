@@ -147,7 +147,8 @@ impl<'tree> TimbreNetwork<'tree> {
         let (normalized_notes, note_frame_counts, note_durations, positions, phone_durations) = match context {
             Some(context) => {
                 if context.note_frame_counts.len() != notes.len()
-                    || context.note_frame_positions.len() != notes.len()
+                    || context.note_frame_positions.len()
+                        != context.note_frame_counts.iter().sum::<usize>()
                     || context.phone_features.language_ids.len() != phones.len()
                     || context.phone_to_note.len() != phones.len()
                     || context.phone_durations.len() != phones.len()
