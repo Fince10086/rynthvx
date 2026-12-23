@@ -64,7 +64,11 @@ impl<'a> Bar<'a> {
 
     pub fn wheel(&mut self, modifier: WheelModifier, title: &str) {
         let keys: &[&str] = match modifier {
-            WheelModifier::Control => &["Ctrl", "Mouse Wheel"],
+            WheelModifier::Control => if cfg!(target_os = "macos") {
+                &["⌘", "Mouse Wheel"]
+            } else {
+                &["Ctrl", "Mouse Wheel"]
+            },
             WheelModifier::Shift => &["Shift", "Mouse Wheel"],
             WheelModifier::None => &["Mouse Wheel"],
         };
