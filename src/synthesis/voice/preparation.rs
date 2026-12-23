@@ -1,4 +1,5 @@
 use super::{PreparedTree, PreparedTreeSummary, Result, VoiceError, VoiceFamily};
+use crate::synthesis::stages::vocoder::VocoderProgram;
 use serde::Serialize;
 use std::sync::{Arc, OnceLock};
 
@@ -15,6 +16,7 @@ pub struct PreparedVoice {
     pub member_vocal_modes: Arc<[super::MemberVocalModes]>,
     pub(crate) speaker: Option<usize>,
     summary: OnceLock<PreparationSummary>,
+    vocoder_program: Arc<OnceLock<Arc<VocoderProgram>>>,
 }
 
 #[derive(Clone)]
@@ -71,6 +73,7 @@ impl PreparedVoice {
             member_vocal_modes: Arc::from([]),
             speaker: None,
             summary: OnceLock::new(),
+            vocoder_program: Arc::new(OnceLock::new()),
         }
     }
 
@@ -216,6 +219,7 @@ impl PreparedVoice {
             speakers: Vec::new(),
             speaker: Some(speaker.id),
             summary: OnceLock::new(),
+            vocoder_program: Arc::clone(&self.vocoder_program),
         })
     }
 
@@ -230,13 +234,25 @@ impl PreparedVoice {
             sv1_features:self.sv1_features.clone(),
             dds_half_precision_language:self.dds_half_precision_language,retained_acoustic_noise_only:self.retained_acoustic_noise_only,
             vocal_modes:self.vocal_modes.clone(),speakers:self.speakers.clone(),member_vocal_modes:Arc::clone(&self.member_vocal_modes),
-            speaker:self.speaker,summary:OnceLock::new()})
+            speaker:self.speaker,summary:OnceLock::new(),vocoder_program:Arc::new(OnceLock::new())})
     }
 
     pub(super) fn with_vocoder_override(mut self, tree: Option<Arc<super::vocoder_override::VocoderOverride>>) -> Self {
         self.vocoder_override = tree;
         self.summary = OnceLock::new();
+        self.vocoder_program = Arc::new(OnceLock::new());
         self
+    }
+
+    pub(crate) fn vocoder_program(&self) -> Result<Arc<VocoderProgram>> {
+        if let Some(program) = self.vocoder_program.get() {
+            return Ok(Arc::clone(program));
+        }
+        let program = Arc::new(VocoderProgram::prepare(self.model("vocoder")?)?);
+        match self.vocoder_program.set(program) {
+            Ok(()) => Ok(Arc::clone(self.vocoder_program.get().expect("vocoder program set"))),
+            Err(program) => Ok(program),
+        }
     }
 
     pub fn has_vocoder_override(&self) -> bool { self.vocoder_override.is_some() }

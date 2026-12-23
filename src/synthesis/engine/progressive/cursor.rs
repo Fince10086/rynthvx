@@ -83,7 +83,10 @@ impl SingleRender {
         let seeds=if voice.family==crate::synthesis::voice::VoiceFamily::Sv2 {
             Some(crate::synthesis::stages::vocoder::noise_seeds::for_phrase(phrase,timbre.first_frame())?.into())
         }else{None};
-        let vocoder = pipeline::Pipeline::new(voice.shared_model("vocoder")?,effects,
+        let vocoder = pipeline::Pipeline::new(
+            voice.shared_model("vocoder")?,
+            voice.vocoder_program()?,
+            effects,
             voice.family==crate::synthesis::voice::VoiceFamily::Sv2Compatible,
             voice.family==crate::synthesis::voice::VoiceFamily::Sv1,seeds)?;
         Ok(Some(SingleCursor {
