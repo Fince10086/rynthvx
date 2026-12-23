@@ -200,7 +200,7 @@ pub fn context_menu(
             split_at.unwrap_or(app.editor.transport.position),
             crate::editor::NotePasteTarget::Group(reference.id));
     }
-    if menu_item(ui, crate::i18n::t("Delete Selection"), "Delete", editable) {
+    if menu_item(ui, crate::i18n::t("Delete Selection"), crate::ui::shortcuts::delete_label(), editable) {
         app.editor.group_focus = true;
         super::chrome::edit::delete(app);
     }

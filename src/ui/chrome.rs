@@ -210,7 +210,7 @@ fn edit_menu_items(app: &mut App, ui: &mut Ui, ctx: &Context) {
         edit::clear(app);
     }
     let selected = edit::selected(app);
-    if item(ui, crate::i18n::t("Delete Selection"), "Delete", selected) {
+    if item(ui, crate::i18n::t("Delete Selection"), super::shortcuts::delete_label(), selected) {
         edit::delete(app);
     }
     ui.separator();
@@ -503,7 +503,7 @@ pub fn shortcuts(app: &mut App, ctx: &Context) {
     if command(Key::ArrowDown, ctrl) {
         edit::transpose(app,false);
     }
-    if command(Key::Delete, Modifiers::NONE) {
+    if bindings.consume_id(ctx, "delete") {
         edit::delete(app);
     }
     if command(Key::Escape, Modifiers::NONE) {
