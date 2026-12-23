@@ -117,7 +117,7 @@ pub fn synthesize(voice:&PreparedVoice,identity:Option<u64>,input:&OwnerInput,
             let settings=crate::synthesis::settings::SynthesisSettings::load().map_err(VoiceError::new)?;
             let conversion = settings.phone_conversion_for(target_voice.family, source.voice.revision)
                 .map_err(VoiceError::new)?;
-            let directory_version = settings.phoneme_version_for(target_voice.family, version);
+            let directory_version = settings.phoneme_version_for(version);
             let directory = settings.require_phoneme_directory(directory_version).map_err(VoiceError::new)?;
             let mut frontend = if conversion.is_some() || directory_version == crate::synthesis::settings::PhonemeVersion::R3Ai2
                 && version.format() == crate::model::PhonemeFormat::Original {
