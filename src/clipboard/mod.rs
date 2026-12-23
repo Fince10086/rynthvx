@@ -58,11 +58,28 @@ pub fn read(text: &str) -> Result<Content, String> {
         .or_else(|| text.strip_prefix("SVR2CLIP\r\n"))
         .ok_or("Invalid clipboard data.")?;
     let summary: Summary = serde_json::from_str(header).map_err(|_| "Invalid clipboard data.")?;
-    let content = Content::decode(&transport::read()?)?;
-    if content.summary() != summary {
-        return Err("Clipboard data has changed.".into());
+    select(transport::read_all(), &summary)
+}
+
+fn select(candidates: Vec<Result<Vec<u8>, String>>, summary: &Summary) -> Result<Content, String> {
+    if candidates.is_empty() {
+        return Err("Clipboard directory is unavailable.".into());
     }
-    Ok(content)
+    let mut error = "Clipboard data is unavailable.".to_string();
+    for candidate in candidates {
+        let content = match candidate.and_then(|bytes| Content::decode(&bytes)) {
+            Ok(content) => content,
+            Err(cause) => {
+                error = cause;
+                continue;
+            }
+        };
+        if content.summary() == *summary {
+            return Ok(content);
+        }
+        error = "Clipboard data has changed.".into();
+    }
+    Err(error)
 }
 
 pub fn write(content: &Content) -> Result<String, String> {
@@ -76,4 +93,49 @@ pub fn write(content: &Content) -> Result<String, String> {
         "{PREFIX}{}",
         serde_json::to_string(&content.summary()).map_err(|_| "Invalid clipboard data.")?
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Note;
+
+    fn encoded(note_count: i64) -> (Vec<u8>, Summary) {
+        let notes = (0..note_count).map(|i| Note::new(i * 480, 480, 60)).collect();
+        let content = Content { notes, ..Default::default() };
+        content.validate().unwrap();
+        let bytes = serde_json::to_vec_pretty(&content).unwrap();
+        assert!(Content::decode(&bytes).is_ok());
+        let summary = content.summary();
+        (bytes, summary)
+    }
+
+    #[test]
+    fn select_picks_candidate_matching_summary() {
+        let (stale, _) = encoded(1);
+        let (fresh, summary) = encoded(2);
+        let selected = select(vec![Ok(stale), Ok(fresh)], &summary).unwrap();
+        assert_eq!(selected.summary(), summary);
+    }
+
+    #[test]
+    fn select_reports_changed_when_no_candidate_matches() {
+        let (stale, _) = encoded(1);
+        let (_, summary) = encoded(2);
+        assert_eq!(
+            select(vec![Ok(stale)], &summary).unwrap_err(),
+            "Clipboard data has changed."
+        );
+    }
+
+    #[test]
+    fn select_skips_unavailable_candidates() {
+        let (fresh, summary) = encoded(1);
+        let selected = select(
+            vec![Err("Clipboard data is unavailable.".into()), Ok(fresh)],
+            &summary,
+        )
+        .unwrap();
+        assert_eq!(selected.summary(), summary);
+    }
 }
