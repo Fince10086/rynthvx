@@ -194,6 +194,8 @@ impl App {
         preferences_error: Option<String>,
         graphics_backend: ui::settings::GraphicsBackend,
     ) -> Self {
+        #[cfg(target_os = "macos")]
+        rynthvx::platform::macos::route_quit_through_close();
         Self::new_in_context(
             &cc.egui_ctx,
             cc.wgpu_render_state.clone(),
