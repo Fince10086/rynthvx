@@ -107,7 +107,6 @@ fn has_phoneme_files(version: PhonemeVersion, directory: &Path) -> bool {
             "japanese-romaji-phones.data",
             "english-arpabet-phones.data",
             "japanese-romaji-phones.txt",
-            "phoneme-table.tsv",
         ]
         .iter()
         .any(|name| directory.join(name).is_file());
@@ -252,6 +251,28 @@ mod tests {
             Some(clf.as_path())
         );
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn flat_voices_skip_ai2_phoneme_data() {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("rynthvx-flat-ai1-{unique}"));
+        let clf = root.join("clf-data");
+        let clf2 = root.join("clf-data2");
+        fs::create_dir_all(&clf).unwrap();
+        fs::create_dir_all(&clf2).unwrap();
+        fs::write(clf.join("japanese-romaji-phones.txt"), b"data").unwrap();
+        fs::write(clf2.join("phoneme-table.tsv"), b"Language\tPhoneme (System)\n").unwrap();
+
+        let settings = SynthesisSettings {
+            phoneme_sources: vec![clf2.clone(), clf.clone()],
+            ..Default::default()
+        };
+        assert_eq!(
+            settings.resolve_or_discover_phoneme_directory(PhonemeVersion::R2AiFlat).as_deref(),
+            Some(clf.as_path())
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
