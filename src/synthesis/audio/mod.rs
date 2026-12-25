@@ -1,6 +1,7 @@
 pub(crate) mod conversion;
 pub(crate) mod effects;
 mod export;
+pub(crate) mod limiter;
 pub mod live;
 pub mod metronome;
 pub mod output;

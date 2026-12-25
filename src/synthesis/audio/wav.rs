@@ -1,4 +1,4 @@
-use super::{AudioError, ChannelLayout, RenderedAudio, conversion};
+use super::{AudioError, ChannelLayout, RenderedAudio, conversion, limiter};
 use std::path::Path;
 
 #[derive(Clone, Copy)]
@@ -17,20 +17,51 @@ pub fn save_wav_as(
     audio: &RenderedAudio,
     format: WaveFormat,
 ) -> Result<(), AudioError> {
+    save_wav_with_limiter(path, audio, format, false)
+}
+
+pub(crate) fn save_wav_export(
+    path: &Path,
+    audio: &RenderedAudio,
+    format: WaveFormat,
+    apply_limiter: bool,
+) -> Result<(), AudioError> {
+    save_wav_with_limiter(path, audio, format, apply_limiter)
+}
+
+fn save_wav_with_limiter(
+    path: &Path,
+    audio: &RenderedAudio,
+    format: WaveFormat,
+    apply_limiter: bool,
+) -> Result<(), AudioError> {
     if ![44100, 48000, 96000].contains(&format.sample_rate)
         || ![16, 24, 32].contains(&format.bit_depth)
     {
         return Err(AudioError::Wave("Unsupported export format".into()));
     }
-    if audio.sample_rate() == format.sample_rate && audio.layout() == format.layout {
-        encode(path, audio, format.bit_depth)
-    } else {
-        encode(
-            path,
-            &conversion::convert(audio, format.sample_rate, format.layout)?,
-            format.bit_depth,
-        )
-    }
+    let converted = (audio.sample_rate() != format.sample_rate || audio.layout() != format.layout)
+        .then(|| conversion::convert(audio, format.sample_rate, format.layout))
+        .transpose()?;
+    let target = converted.as_ref().unwrap_or(audio);
+    let limited = (apply_limiter && target.frames() > 0)
+        .then(|| {
+            let mut samples = target.samples().to_vec();
+            limiter::limit_in_place(
+                &mut samples,
+                target.layout().channels(),
+                format.sample_rate as f32,
+            );
+            RenderedAudio::new(
+                target.sample_rate(),
+                target.start_seconds(),
+                target.layout(),
+                samples,
+            )
+        })
+        .transpose()?;
+    let target = limited.as_ref().unwrap_or(target);
+    encode(path, target, format.bit_depth)
 }
 
 fn encode(path: &Path, audio: &RenderedAudio, depth: u16) -> Result<(), AudioError> {

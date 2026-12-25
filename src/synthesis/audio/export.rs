@@ -1,4 +1,4 @@
-use super::{RenderedAudio, WaveFormat, save_wav_as};
+use super::{RenderedAudio, WaveFormat, wav::save_wav_export};
 use std::{fs, path::{Path, PathBuf}, process::{Command, Stdio}};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -50,14 +50,14 @@ impl AudioFileFormat {
         path.map(Some).ok_or_else(|| "FFmpeg was not found. Choose an audio converter in Settings.".into())
     }
 
-    pub fn save(self, path: &Path, audio: &RenderedAudio, wave: WaveFormat, converter: Option<&Path>) -> Result<(), String> {
-        if self == Self::Wav { return save_wav_as(path, audio, wave).map_err(|e| e.to_string()); }
+    pub fn save(self, path: &Path, audio: &RenderedAudio, wave: WaveFormat, converter: Option<&Path>, limiter: bool) -> Result<(), String> {
+        if self == Self::Wav { return save_wav_export(path, audio, wave, limiter).map_err(|e| e.to_string()); }
         let converter = converter.ok_or("FFmpeg was not found. Choose an audio converter in Settings.")?;
         let parent = path.parent().ok_or("Invalid export path")?;
         let stage = parent.join(format!(".rynthvx-export-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&stage).map_err(|e| e.to_string())?;
         let temporary = ConversionFiles { wave: stage.join("input.wav"), output: stage.join(format!("output.{}", self.id())), directory: stage };
-        save_wav_as(&temporary.wave, audio, wave).map_err(|e| e.to_string())?;
+        save_wav_export(&temporary.wave, audio, wave, limiter).map_err(|e| e.to_string())?;
         let mut command = Command::new(converter);
         command.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"])
             .arg(&temporary.wave).args(["-map", "0:a:0", "-vn", "-map_metadata", "-1"]);

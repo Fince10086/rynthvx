@@ -206,12 +206,14 @@ impl Player {
             ));
         }
         let (drop_tx, drop_rx) = mpsc::sync_channel(128);
+        let state = Arc::new(DeviceState::default());
+        state.limiter_enabled.store(settings.output_limiter, Ordering::Relaxed);
         Ok(Self {
             stream: None,
             source: Arc::new(Mutex::new(None)),
             drop_tx,
             drop_rx: Mutex::new(drop_rx),
-            state: Arc::new(DeviceState::default()),
+            state,
             piano,
             looping,
             device,
@@ -391,6 +393,10 @@ impl Player {
             .control()
             .ok_or_else(|| AudioError::InvalidControl("No audio source has been loaded".into()))?;
         control.controls.seek(seconds)
+    }
+
+    pub fn set_limiter(&mut self, enabled: bool) {
+        self.state.limiter_enabled.store(enabled, Ordering::Relaxed);
     }
 
     pub fn set_gain(&mut self, gain: f32) -> Result<(), AudioError> {

@@ -131,6 +131,7 @@ fn matches(filter: &Filter, labels: &[&str]) -> bool {
         ("Maximum Cache Size", "storage disk startup limit"),
         ("Parameter Erasing Behavior", "eraser delete remove points"),
         ("Master Monitor Gain", "volume loudness"),
+        ("Output Limiter", "clipping peak limiter loudness"),
         ("Buffer Size (Samples)", "latency audio buffer"),
         ("Sample Rate", "hz frequency"),
         ("Output Device", "speakers headphones playback"),

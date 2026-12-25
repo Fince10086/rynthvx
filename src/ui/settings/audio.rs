@@ -179,6 +179,12 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
                 " dB",
             );
         });
+        toggle_hint(
+            ui,
+            crate::i18n::t("Output Limiter"),
+            Some(crate::i18n::t("Limits peaks above -0.3 dBFS in preview and exported audio.")),
+            &mut audio.output_limiter,
+        );
         section(ui, crate::i18n::t("Audio Output"));
         host_row(ui, audio, &devices);
         device_row(ui, audio, &devices);

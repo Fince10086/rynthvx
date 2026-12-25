@@ -23,11 +23,13 @@ pub struct OutputSettings {
     pub buffer_frames: u32,
     /// Master monitor gain in decibels.
     pub gain_db: f32,
+    /// Limit output peaks in preview and exported audio.
+    pub output_limiter: bool,
 }
 
 impl Default for OutputSettings {
     fn default() -> Self {
-        Self { host: String::new(), device: String::new(), sample_rate: 0, buffer_frames: 0, gain_db: 0.0 }
+        Self { host: String::new(), device: String::new(), sample_rate: 0, buffer_frames: 0, gain_db: 0.0, output_limiter: true }
     }
 }
 

@@ -109,10 +109,20 @@ impl Controls {
     }
 }
 
-#[derive(Default)]
 pub(super) struct DeviceState {
     pub failure: AtomicU8,
     pub underruns: AtomicU64,
+    pub limiter_enabled: AtomicBool,
+}
+
+impl Default for DeviceState {
+    fn default() -> Self {
+        Self {
+            failure: AtomicU8::new(0),
+            underruns: AtomicU64::new(0),
+            limiter_enabled: AtomicBool::new(true),
+        }
+    }
 }
 
 impl DeviceState {

@@ -3,7 +3,9 @@ use super::{
     controls::{Controls, DeviceState},
     sampler::{MixSampler, MixState},
 };
-use crate::synthesis::audio::{PianoControl, PlaybackSource, live::LIVE_SAMPLE_RATE, piano::PianoSynth};
+use crate::synthesis::audio::{
+    PianoControl, PlaybackSource, limiter::OutputLimiter, live::LIVE_SAMPLE_RATE, piano::PianoSynth,
+};
 use cpal::{FromSample, SizedSample, traits::DeviceTrait};
 use std::sync::{
     Arc,
@@ -21,10 +23,12 @@ struct CallbackState {
     fade_in: f32,
     was_active: bool,
     expected_cursor: Option<u64>,
+    limiter: OutputLimiter,
+    limiter_active: bool,
 }
 
-impl Default for CallbackState {
-    fn default() -> Self {
+impl CallbackState {
+    fn new(sample_rate: f32) -> Self {
         Self {
             cached_session_ptr: 0,
             cached_audio_seq: u64::MAX,
@@ -35,6 +39,8 @@ impl Default for CallbackState {
             fade_in: 0.0,
             was_active: false,
             expected_cursor: None,
+            limiter: OutputLimiter::new(sample_rate),
+            limiter_active: false,
         }
     }
 }
@@ -56,7 +62,7 @@ pub(super) fn build<T: SizedSample + FromSample<f32>>(
     let decay_factor = (-1.0 / (0.0025 * sample_rate)).exp();
     let mut piano = PianoSynth::new(config.sample_rate, piano);
     let mut loop_range = None;
-    let mut cb = CallbackState::default();
+    let mut cb = CallbackState::new(sample_rate);
     device.build_output_stream(
         config,
         move |output: &mut [T], _| {
@@ -65,6 +71,11 @@ pub(super) fn build<T: SizedSample + FromSample<f32>>(
                 return;
             }
             piano.begin_buffer();
+            let limiter_enabled = state.limiter_enabled.load(Ordering::Relaxed);
+            if limiter_enabled != cb.limiter_active {
+                cb.limiter.reset();
+                cb.limiter_active = limiter_enabled;
+            }
 
             let mut session = None;
             for _ in 0..64 {
@@ -120,6 +131,7 @@ pub(super) fn build<T: SizedSample + FromSample<f32>>(
                 if cb.expected_cursor.is_some_and(|exp| exp != cursor) {
                     cb.was_active = false;
                     cb.fade_in = 0.0;
+                    cb.limiter.reset();
                 }
             } else {
                 cb.expected_cursor = None;
@@ -150,6 +162,7 @@ pub(super) fn build<T: SizedSample + FromSample<f32>>(
                         if !cb.was_active {
                             cb.was_active = true;
                             cb.fade_in = 0.0;
+                            cb.limiter.reset();
                         }
                         cb.fade_in = (cb.fade_in + attack_step).min(1.0);
                         stereo = [sample[0] * cb.fade_in, sample[1] * cb.fade_in];
@@ -174,10 +187,17 @@ pub(super) fn build<T: SizedSample + FromSample<f32>>(
                     stereo = cb.last_stereo;
                 }
                 let audition = piano.sample();
+                let [left, right] = [stereo[0] * *smoothed_gain + audition, stereo[1] * *smoothed_gain + audition];
+                let [left, right] = if cb.limiter_active {
+                    cb.limiter.process([left, right])
+                } else {
+                    [left, right]
+                };
                 for (channel, sample) in frame.iter_mut().enumerate() {
                     let value = match (channels, channel) {
-                        (1, _) => (stereo[0] * 0.5 + stereo[1] * 0.5) * *smoothed_gain + audition,
-                        (_, 0 | 1) => stereo[channel] * *smoothed_gain + audition,
+                        (1, _) => (left + right) * 0.5,
+                        (_, 0) => left,
+                        (_, 1) => right,
                         _ => 0.0,
                     };
                     *sample = T::from_sample(value.clamp(-1.0, 1.0));

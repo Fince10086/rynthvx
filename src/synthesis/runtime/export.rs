@@ -50,6 +50,7 @@ impl Runtime {
         };
         let solo = self.solo_tracks.clone();
         let repaint = self.repaint.clone();
+        let limiter = self.output.as_ref().is_none_or(|settings| settings.output_limiter);
         let (tx, rx) = mpsc::sync_channel(1);
         self.export_result = None;
         match thread::Builder::new()
@@ -115,7 +116,7 @@ impl Runtime {
                     let mut written = Vec::new();
                     for (path, _, audio) in sources {
                         let settings = request.audio.as_ref().ok_or("Audio output has no format settings")?;
-                        settings.file_format.save(&path, &audio, settings.format, settings.converter.as_deref())
+                        settings.file_format.save(&path, &audio, settings.format, settings.converter.as_deref(), limiter)
                             .map_err(|e| format!("{e} ({} files completed earlier)", written.len()))?;
                         written.push(path);
                     }

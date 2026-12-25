@@ -34,10 +34,11 @@ pub(super) fn run(
                         status.control = None;
                         status.ready = false;
                     }
-                } else if let Some(player) = &mut player
-                    && let Err(error) = player.set_gain(next.linear_gain())
-                {
-                    command_error = Some(error.to_string());
+                } else if let Some(player) = &mut player {
+                    if let Err(error) = player.set_gain(next.linear_gain()) {
+                        command_error = Some(error.to_string());
+                    }
+                    player.set_limiter(next.output_limiter);
                 }
                 settings = next;
             }
