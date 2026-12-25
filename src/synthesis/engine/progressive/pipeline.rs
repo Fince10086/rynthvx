@@ -182,8 +182,9 @@ impl Pipeline {
         self.cancellation.cancel();
         self.input.take();
         self.output.take();
-        if let Some(worker) = self.worker.take() {
-
+        if let Some(worker) = self.worker.take()
+            && rayon::current_thread_index().is_none()
+        {
             let _ = worker.join();
         }
     }
