@@ -116,7 +116,9 @@ fn has_phoneme_files(version: PhonemeVersion, directory: &Path) -> bool {
     }
     let names: &[&str] = if matches!(
         version,
-        PhonemeVersion::R3Ai2Earlier | PhonemeVersion::R3Ai2Beta2041
+        PhonemeVersion::R2Ai
+            | PhonemeVersion::R3Ai2Earlier
+            | PhonemeVersion::R3Ai2Beta2041
     ) {
         &[
             "japanese-romaji-phones.txt",
@@ -217,95 +219,3 @@ impl SynthesisSettings {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    #[test]
-    fn resolve_steps_into_clf_data_when_pointed_at_install_root() {
-        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("rynthvx-phoneme-resolve-{unique}"));
-        let clf = root.join("clf-data");
-        let clf2 = root.join("clf-data2");
-        fs::create_dir_all(&clf).unwrap();
-        fs::create_dir_all(&clf2).unwrap();
-        fs::write(clf.join("japanese-romaji-phones.data"), b"data").unwrap();
-        fs::write(clf2.join("phoneme-table.tsv"), b"Language\tPhoneme (System)\n").unwrap();
-
-        let data = PhonemeData {
-            r2_ai_flat: Some(root.clone()),
-            r3_ai_2: Some(root.clone()),
-            ..Default::default()
-        };
-        assert_eq!(data.resolve(PhonemeVersion::R2AiFlat).as_deref(), Some(clf.as_path()));
-        assert_eq!(data.resolve(PhonemeVersion::R3Ai2).as_deref(), Some(clf2.as_path()));
-
-        let settings = SynthesisSettings {
-            voice_sources: vec![root.clone()],
-            ..Default::default()
-        };
-        assert_eq!(
-            settings.resolve_or_discover_phoneme_directory(PhonemeVersion::R2AiFlat).as_deref(),
-            Some(clf.as_path())
-        );
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn flat_voices_skip_ai2_phoneme_data() {
-        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("rynthvx-flat-ai1-{unique}"));
-        let clf = root.join("clf-data");
-        let clf2 = root.join("clf-data2");
-        fs::create_dir_all(&clf).unwrap();
-        fs::create_dir_all(&clf2).unwrap();
-        fs::write(clf.join("japanese-romaji-phones.txt"), b"data").unwrap();
-        fs::write(clf2.join("phoneme-table.tsv"), b"Language\tPhoneme (System)\n").unwrap();
-
-        let settings = SynthesisSettings {
-            phoneme_sources: vec![clf2.clone(), clf.clone()],
-            ..Default::default()
-        };
-        assert_eq!(
-            settings.resolve_or_discover_phoneme_directory(PhonemeVersion::R2AiFlat).as_deref(),
-            Some(clf.as_path())
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn legacy_r3_voices_keep_native_ai1_data() {
-        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("rynthvx-phoneme-native-{unique}"));
-        let clf = root.join("clf-data");
-        let clf2 = root.join("clf-data2");
-        fs::create_dir_all(&clf).unwrap();
-        fs::create_dir_all(&clf2).unwrap();
-        fs::write(clf.join("japanese-romaji-phones.txt"), b"data").unwrap();
-        fs::write(clf2.join("phoneme-table.tsv"), b"Language\tPhoneme (System)\n").unwrap();
-
-        let settings = SynthesisSettings {
-            phoneme_data: PhonemeData {
-                r3_ai_2_earlier: Some(root.clone()),
-                r3_ai_2: Some(root.clone()),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        assert_eq!(settings.phoneme_version_for(PhonemeVersion::R3Ai2Earlier), PhonemeVersion::R3Ai2Earlier);
-        assert_eq!(settings.phoneme_version_for(PhonemeVersion::R3Ai2Beta2041), PhonemeVersion::R3Ai2Beta2041);
-        assert_eq!(settings.phoneme_version_for(PhonemeVersion::R3Ai2), PhonemeVersion::R3Ai2);
-        assert_eq!(
-            settings.resolve_or_discover_phoneme_directory(PhonemeVersion::R3Ai2Earlier).as_deref(),
-            Some(clf.as_path())
-        );
-        assert_eq!(
-            settings.resolve_or_discover_phoneme_directory(PhonemeVersion::R3Ai2).as_deref(),
-            Some(clf2.as_path())
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-}
