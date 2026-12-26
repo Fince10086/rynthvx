@@ -227,7 +227,7 @@ impl OwnerInput {
         let mut track_options = synthesis_extensions(&track.extra);
 
         track_options.remove("renderEnabled");
-        let mut notes=group.notes.iter().map(NoteInput::from).collect::<Vec<_>>();
+        let mut notes=visible_note_inputs(reference, group);
         notes.sort_by_key(|note|(note.onset.0,note.id));
         Self {
             group_id: group.uuid.clone(),
@@ -262,6 +262,27 @@ impl OwnerInput {
             output_options,
             project_options: project_extensions(&project.extra),
         }
+    }
+
+    /// True when both inputs resolve to the same effective score at the same
+    /// timeline position, even if the group's visible edge only moved across
+    /// empty padding and no note entered, left, or changed duration.
+    pub fn same_resolved_score_to(&self, target: &Self) -> bool {
+        self.experiments == target.experiments
+            && self.group_id == target.group_id
+            && self.content_offset == target.content_offset
+            && self.section_bounds == target.section_bounds
+            && self.pitch_offset == target.pitch_offset
+            && self.notes == target.notes
+            && self.automation == target.automation
+            && self.pitch_controls == target.pitch_controls
+            && self.system_pitch_delta == target.system_pitch_delta
+            && self.group_options == target.group_options
+            && self.voice == target.voice
+            && self.tempo == target.tempo
+            && self.sample_rate == target.sample_rate
+            && self.output_options == target.output_options
+            && self.project_options == target.project_options
     }
 
     pub fn coverage(&self) -> Option<Coverage> {
@@ -316,6 +337,28 @@ impl OwnerInput {
             sample_rate: self.sample_rate,
         })
     }
+}
+
+fn visible_note_inputs(reference: &GroupRef, group: &Group) -> Vec<NoteInput> {
+    let visible_begin = reference.blick_absolute_begin;
+    let visible_end = (reference.blick_absolute_end >= 0).then_some(reference.blick_absolute_end);
+    group
+        .notes
+        .iter()
+        .filter_map(|note| {
+            let start = note.onset.checked_add(reference.blick_offset)?;
+            let end = start.checked_add(note.duration)?;
+            let start = start.max(visible_begin);
+            let end = visible_end.map_or(end, |limit| end.min(limit));
+            if end <= start {
+                return None;
+            }
+            let mut input = NoteInput::from(note);
+            input.onset = LocalBlick(start.checked_sub(reference.blick_offset)?);
+            input.duration = end - start;
+            Some(input)
+        })
+        .collect()
 }
 
 fn synthesis_extensions(extra: &Extra) -> Extra {

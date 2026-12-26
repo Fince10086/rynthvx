@@ -163,5 +163,6 @@ impl Drop for RenderCache {
 
 fn committed_matching(owner: &Owner, input: &OwnerInput) -> Option<Arc<RenderedClip>> {
     let committed = owner.committed.as_ref()?;
-    (*committed.input == *input).then(|| Arc::clone(&committed.clip))
+    (*committed.input == *input || committed.input.same_resolved_score_to(input))
+        .then(|| Arc::clone(&committed.clip))
 }
