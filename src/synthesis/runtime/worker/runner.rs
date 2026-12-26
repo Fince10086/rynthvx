@@ -161,6 +161,7 @@ pub(super) fn run(
     };
     let mut pending = preparation::Queue::new();
     let mut state = WorkState::new();
+    let mut deferred = std::collections::BTreeSet::new();
     while alive.load(Ordering::Acquire) {
         state.drain(&commands);
         for (job, result) in pending.poll() {
@@ -177,7 +178,17 @@ pub(super) fn run(
         };
         state.preparing = pending.owners();
         state.preparation_limit = limit;
-        let Some((owner, target)) = state.next_work() else {
+        let multiple = state.sessions.len() > 1;
+        if !multiple {
+            deferred.clear();
+        }
+        let selected = if multiple {
+            state.next_work_excluding(&deferred).map(|work| (work, true))
+                .or_else(|| state.next_work().map(|work| (work, false)))
+        } else {
+            state.next_work().map(|work| (work, false))
+        };
+        let Some(((owner, target), nonblocking)) = selected else {
             let wait = if pending.is_empty() { 100 } else { 5 };
             match commands.recv_timeout(Duration::from_millis(wait)) {
                 Ok(command) => state.apply(command),
@@ -205,7 +216,7 @@ pub(super) fn run(
                 }
             }
         } else {
-            advance(
+            let empty = advance(
                 &mut state,
                 &network,
                 &voice,
@@ -215,7 +226,15 @@ pub(super) fn run(
                 &control,
                 owner,
                 target,
+                multiple && nonblocking,
             );
+            if multiple {
+                if empty && state.sessions.contains_key(&owner) {
+                    deferred.insert(owner);
+                } else {
+                    deferred.remove(&owner);
+                }
+            }
         }
         state.publish(&events);
     }
@@ -255,9 +274,10 @@ fn advance<'network, 'tree>(
     control: &Control,
     owner: OwnerId,
     target: f64,
-) {
+    nonblocking: bool,
+) -> bool {
     let Some(mut session) = state.sessions.remove(&owner) else {
-        return;
+        return true;
     };
     let _active = control.register(&session.job, state.reset_generation);
     let zero = session.job.request.input.experiments.settings.zero_gru_weights;
@@ -294,6 +314,9 @@ fn advance<'network, 'tree>(
             session.cursor = session.prepared.start(network, voice, target)?;
         }
         match session.cursor.as_mut() {
+            Some(cursor) if nonblocking => session.prepared.advance_nonblocking(cursor, 128, |stage| {
+                checkpoint(state, commands, events, owner, stage)
+            }),
             Some(cursor) => session.prepared.advance(cursor, 128, |stage| {
                 checkpoint(state, commands, events, owner, stage)
             }),
@@ -305,10 +328,11 @@ fn advance<'network, 'tree>(
     state.drain(commands);
     if session.job.is_cancelled() {
         events.diagnostics.cancelled(owner);
-        return;
+        return true;
     }
     match result {
         Ok(chunks) => {
+            let empty = chunks.is_empty();
             session.diagnostics.audio(&chunks);
             events.diagnostics.observe(&mut session, target, false);
             if let Err(error) = state.publish_chunks(&mut session, chunks, events) {
@@ -324,10 +348,12 @@ fn advance<'network, 'tree>(
             } else {
                 state.sessions.insert(owner, session);
             }
+            empty
         }
         Err(error) => {
             events.diagnostics.observe(&mut session, target, true);
             finish_error(state, events, &session.job, error.to_string());
+            true
         }
     }
 }
