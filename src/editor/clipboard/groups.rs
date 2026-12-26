@@ -1,6 +1,30 @@
 use super::*;
 use std::collections::BTreeSet;
 
+const TRACK_VOICE_KEYS: &[&str] = &[
+    "voice",
+    "voicePresetName",
+    "rynthvExperiments",
+    "advancedDictionary",
+    "dictionary",
+    "rynthvAutoLanguage",
+];
+
+fn adopt_track_voice(reference: &mut GroupRef, track: &Track) {
+    reference.database = track.main_ref.database.clone();
+    reference.alternate_database = track.main_ref.alternate_database.clone();
+    for &key in TRACK_VOICE_KEYS {
+        match track.main_ref.extra.get(key) {
+            Some(value) => {
+                reference.extra.insert(key.into(), value.clone());
+            }
+            None => {
+                reference.extra.remove(key);
+            }
+        }
+    }
+}
+
 impl Editor {
     pub fn duplicate_clipboard_groups(&mut self) -> Result<usize, String> {
         let Some(data) = self.capture_groups()? else {
@@ -161,9 +185,23 @@ impl Editor {
                     curves::shift_control(control, 0, 0, true)?;
                 }
             }
+            let source_track = self
+                .project
+                .tracks
+                .iter()
+                .find(|track| {
+                    track
+                        .references()
+                        .any(|candidate| candidate.uuid == reference.uuid)
+                })
+                .map(|track| track.id);
+            let target_track = &tracks[target];
             let mut r = reference.clone();
             r.renew_identity();
             r.group_id = copy.uuid.clone();
+            if source_track != Some(target_track.id) {
+                adopt_track_voice(&mut r, target_track);
+            }
             let duration = if audio && r.blick_absolute_end == -1 {
                 reference
                     .extra
