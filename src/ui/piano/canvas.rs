@@ -319,7 +319,7 @@ fn interaction(
             }
         } else {
             app.editor.begin(crate::i18n::t("Create Notes"));
-            let at = ticks(app.view.snap_beat(beat_at(canvas, &app.view.piano, p.x))).max(0);
+            let at = ticks(app.view.snap_beat_floor(beat_at(canvas, &app.view.piano, p.x))).max(0);
             if app.create_editor_note(at, QUARTER, pitch_at(app, canvas, p.y))
                 .is_none()
             {

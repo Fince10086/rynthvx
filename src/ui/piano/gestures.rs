@@ -176,7 +176,7 @@ pub(super) fn start_gesture(
         app.editor.begin(crate::i18n::t("Create Notes"));
         let beat = beat_at(rect, &app.view.piano, origin.x);
         let at = ticks(if app.view.snap && !(modifiers.command && modifiers.alt) {
-            app.view.snap_beat(beat)
+            app.view.snap_beat_floor(beat)
         } else {
             beat
         })

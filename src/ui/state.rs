@@ -236,6 +236,14 @@ impl ViewState {
             beat
         }
     }
+    pub fn snap_beat_floor(&self, beat: f64) -> f64 {
+        if self.snap {
+            let step = self.step();
+            ((beat / step) + 1e-9).floor() * step
+        } else {
+            beat
+        }
+    }
     pub fn valid(&self) -> bool {
         self.panel_order.contains(&Column::Editor)
             && self.panel_order.iter().collect::<std::collections::HashSet<_>>().len()==self.panel_order.len()
