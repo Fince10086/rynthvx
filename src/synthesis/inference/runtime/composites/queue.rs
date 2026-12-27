@@ -52,17 +52,87 @@ impl FrameQueue {
             ));
         }
         let end = self.consumed + frames * self.channels;
-        let sequence = Sequence::new(
-            frames,
-            self.channels,
-            self.values[self.consumed..end].to_vec(),
-        )?;
-        self.consumed = end;
-        if self.consumed == self.values.len() {
-            self.values.clear();
+        let values = if self.consumed == 0 && end == self.values.len() {
+            self.consumed = 0;
+            std::mem::take(&mut self.values)
+        } else {
+            let values = self.values[self.consumed..end].to_vec();
+            self.consumed = end;
+            if end == self.values.len() {
+                self.values.clear();
+                self.consumed = 0;
+            }
+            values
+        };
+        Sequence::new(frames, self.channels, values)
+    }
+
+    fn push_owned(&mut self, sequence: Sequence) -> Result<()> {
+        sequence.validate()?;
+        if self.channels == 0 {
+            self.channels = sequence.channels;
+        }
+        if self.channels != sequence.channels {
+            return Err(VoiceError::new("Composite queue channel width changed"));
+        }
+        if self.frames() == 0 {
+            self.values = sequence.values;
+            self.consumed = 0;
+            return Ok(());
+        }
+        if self.consumed > 0 && self.consumed >= self.values.len() / 2 {
+            self.values.drain(..self.consumed);
             self.consumed = 0;
         }
-        Ok(sequence)
+        self.values.extend_from_slice(&sequence.values);
+        Ok(())
+    }
+
+    pub(super) fn take_with(&mut self, incoming: Sequence, frames: usize) -> Result<Sequence> {
+        incoming.validate()?;
+        if self.channels == 0 {
+            self.channels = incoming.channels;
+        }
+        if self.channels != incoming.channels {
+            return Err(VoiceError::new("Composite queue channel width changed"));
+        }
+        let queued = self.frames();
+        let total = queued
+            .checked_add(incoming.frames)
+            .ok_or_else(|| VoiceError::new("Composite queue size overflows"))?;
+        if frames > total {
+            return Err(VoiceError::new(
+                "Composite queue does not have the requested rows",
+            ));
+        }
+        if queued == 0 {
+            if frames == incoming.frames {
+                return Ok(incoming);
+            }
+            let split = frames * self.channels;
+            let values = incoming.values[..split].to_vec();
+            self.values = incoming.values[split..].to_vec();
+            return Sequence::new(frames, self.channels, values);
+        }
+        if frames <= queued {
+            let sequence = self.take(frames)?;
+            self.push_owned(incoming)?;
+            return Ok(sequence);
+        }
+        let tail = frames - queued;
+        let split = tail * self.channels;
+        if self.consumed == 0 && tail == incoming.frames {
+            let mut values = std::mem::take(&mut self.values);
+            values.extend_from_slice(&incoming.values);
+            return Sequence::new(frames, self.channels, values);
+        }
+        let mut values = Vec::with_capacity(frames * self.channels);
+        values.extend_from_slice(&self.values[self.consumed..]);
+        self.values.clear();
+        self.consumed = 0;
+        values.extend_from_slice(&incoming.values[..split]);
+        self.values.extend_from_slice(&incoming.values[split..]);
+        Sequence::new(frames, self.channels, values)
     }
 
     pub(super) fn ensure_empty(&self, name: &str) -> Result<()> {
@@ -85,19 +155,45 @@ pub(super) struct SumQueue {
 impl SumQueue {
     pub(super) fn process(
         &mut self,
-        left: &Sequence,
-        right: &Sequence,
+        left: Sequence,
+        right: Sequence,
         flush: bool,
         name: &str,
     ) -> Result<Sequence> {
         if left.channels != right.channels {
             return Err(VoiceError::new(format!("{name} branch widths differ")));
         }
-        self.left.push(left)?;
-        self.right.push(right)?;
-        let frames = self.left.frames().min(self.right.frames());
-        let mut output = self.left.take(frames)?;
-        let right = self.right.take(frames)?;
+        let left_queued = self.left.frames();
+        let right_queued = self.right.frames();
+        if left_queued == 0 && left.frames <= right_queued.saturating_add(right.frames) {
+            let right = self.right.take_with(right, left.frames)?;
+            let mut output = left;
+            for (target, value) in output.values.iter_mut().zip(right.values) {
+                *target += value;
+            }
+            if flush {
+                self.left.ensure_empty(name)?;
+                self.right.ensure_empty(name)?;
+            }
+            return Ok(output);
+        }
+        if right_queued == 0 && right.frames <= left_queued.saturating_add(left.frames) {
+            let left = self.left.take_with(left, right.frames)?;
+            let mut output = right;
+            for (target, value) in output.values.iter_mut().zip(left.values) {
+                *target = value + *target;
+            }
+            if flush {
+                self.left.ensure_empty(name)?;
+                self.right.ensure_empty(name)?;
+            }
+            return Ok(output);
+        }
+        let frames = left_queued
+            .saturating_add(left.frames)
+            .min(right_queued.saturating_add(right.frames));
+        let mut output = self.left.take_with(left, frames)?;
+        let right = self.right.take_with(right, frames)?;
         for (target, value) in output.values.iter_mut().zip(right.values) {
             *target += value;
         }
