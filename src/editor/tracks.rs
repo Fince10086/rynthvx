@@ -129,6 +129,7 @@ impl Editor {
             .cloned()
             .collect();
         let mut added = BTreeSet::new();
+        let mut copies = BTreeMap::new();
         for source in selected {
             let mut copy = source.clone();
             copy.id = new_id();
@@ -155,8 +156,17 @@ impl Editor {
                 }
             }
             added.insert(copy.id);
-            self.project.tracks.push(copy);
+            copies.insert(source.id, copy);
         }
+        let mut tracks = Vec::with_capacity(self.project.tracks.len() + copies.len());
+        for track in std::mem::take(&mut self.project.tracks) {
+            let id = track.id;
+            tracks.push(track);
+            if let Some(copy) = copies.remove(&id) {
+                tracks.push(copy);
+            }
+        }
+        self.project.tracks = tracks;
         self.selected_tracks = added;
         self.track = *self.selected_tracks.first().unwrap();
         self.reference = None;
