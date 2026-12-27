@@ -93,11 +93,10 @@ impl App {
                 .editor
                 .project
                 .time
-                .position_at(snapshot.effective_seconds(&self.editor.project.time))
+                .position_at(snapshot.display_seconds(&self.editor.project.time))
                 .max(0);
             if snapshot.playing {
                 self.editor.transport.sync_host(true, host_ticks);
-                ctx.request_repaint_after(std::time::Duration::from_millis(16));
             } else if self.host_was_playing {
                 self.editor.transport.sync_host(false, host_ticks);
             } else if self.is_host_transport_linked()

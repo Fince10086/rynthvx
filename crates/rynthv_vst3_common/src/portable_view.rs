@@ -81,11 +81,16 @@ impl egui_baseview::App for Editor {
         session.view_attached.store(true, Ordering::Release);
         Ok(())
     }
-    fn ui(&mut self, ui: &mut egui::Ui, _: &mut Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut Frame) {
+        let mut playing = false;
         if let Ok(mut guard) = self.0.shared_app.lock()
             && let Some(app) = guard.app.as_mut()
         {
             app.render_ui(ui);
+            playing = app.editor.transport.playing;
+        }
+        if playing {
+            frame.baseview_window().request_redraw();
         }
         // The host can synchronously call onSize. Release UI and frame locks first.
         if let Some((width, height)) = self.0.host.take_window_resize() {

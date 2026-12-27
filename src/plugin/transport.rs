@@ -1,5 +1,6 @@
 use crate::model::{Meter, Project, Tempo, TimeAxis};
 use serde::{Deserialize, Serialize};
+use std::time::Instant;
 
 const MIN_BPM: f64 = 20.0;
 const MAX_BPM: f64 = 999.0;
@@ -34,6 +35,8 @@ pub struct HostTransportSnapshot {
     pub cycle_end_music: Option<f64>,
     pub ara_tempo_map: Vec<HostTempoPoint>,
     pub ara_meter_map: Vec<HostMeterPoint>,
+    #[serde(skip)]
+    pub observed_at: Option<Instant>,
 }
 
 impl Default for HostTransportSnapshot {
@@ -53,6 +56,7 @@ impl Default for HostTransportSnapshot {
             cycle_end_music: None,
             ara_tempo_map: Vec::new(),
             ara_meter_map: Vec::new(),
+            observed_at: None,
         }
     }
 }
@@ -76,6 +80,20 @@ impl HostTransportSnapshot {
         self.project_time_seconds.max(0.0)
     }
 
+    /// Position for UI display: extrapolate from the last audio callback using
+    /// its capture timestamp so the playhead advances smoothly between blocks.
+    pub fn display_seconds(&self, time: &TimeAxis) -> f64 {
+        let base = self.effective_seconds(time);
+        if !self.playing {
+            return base;
+        }
+        let elapsed = self
+            .observed_at
+            .map_or(0.0, |at| at.elapsed().as_secs_f64())
+            .clamp(0.0, 0.15);
+        base + elapsed
+    }
+
     pub fn update_context_fields(&mut self, src: &HostTransportSnapshot) {
         self.playing = src.playing;
         self.recording = src.recording;
@@ -89,6 +107,7 @@ impl HostTransportSnapshot {
         self.time_sig_denominator = src.time_sig_denominator;
         self.cycle_start_music = src.cycle_start_music;
         self.cycle_end_music = src.cycle_end_music;
+        self.observed_at = src.observed_at;
     }
 }
 
