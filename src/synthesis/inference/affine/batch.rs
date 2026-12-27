@@ -156,7 +156,8 @@ impl Affine {
         cancellation: Option<&Cancellation>,
     ) -> Result<(), MatrixError> {
         use std::arch::aarch64::{
-            float32x4_t, vaddq_f32, vdupq_n_f32, vld1q_f32, vmulq_f32, vst1q_f32,
+            float32x4_t, vaddq_f32, vdupq_n_f32, vld1q_f32, vmulq_f32, vreinterpretq_f32_f64,
+            vreinterpretq_f64_f32, vst1q_f32, vtrn1q_f32, vtrn1q_f64, vtrn2q_f32, vtrn2q_f64,
         };
 
         let inputs = self.input_channels();
@@ -169,16 +170,57 @@ impl Affine {
         // Transpose the input block to `[input_channel][frame]` so four frames
         // are contiguous for the vector dot products below.
         let mut transposed = vec![0.0_f32; inputs * vector_frames];
-        for frame in 0..vector_frames {
-            let source = &input[frame * inputs..(frame + 1) * inputs];
-            for (channel, &value) in source.iter().enumerate() {
-                transposed[channel * vector_frames + frame] = value;
+        unsafe {
+            let source = input.as_ptr();
+            let target = transposed.as_mut_ptr();
+            for frame in (0..vector_frames).step_by(4) {
+                for channel in (0..inputs).step_by(4) {
+                    if channel + 4 <= inputs {
+                        let r0 = vld1q_f32(source.add(frame * inputs + channel));
+                        let r1 = vld1q_f32(source.add((frame + 1) * inputs + channel));
+                        let r2 = vld1q_f32(source.add((frame + 2) * inputs + channel));
+                        let r3 = vld1q_f32(source.add((frame + 3) * inputs + channel));
+                        let t0 = vtrn1q_f32(r0, r1);
+                        let t1 = vtrn2q_f32(r0, r1);
+                        let t2 = vtrn1q_f32(r2, r3);
+                        let t3 = vtrn2q_f32(r2, r3);
+                        let c0 = vreinterpretq_f32_f64(vtrn1q_f64(
+                            vreinterpretq_f64_f32(t0),
+                            vreinterpretq_f64_f32(t2),
+                        ));
+                        let c2 = vreinterpretq_f32_f64(vtrn2q_f64(
+                            vreinterpretq_f64_f32(t0),
+                            vreinterpretq_f64_f32(t2),
+                        ));
+                        let c1 = vreinterpretq_f32_f64(vtrn1q_f64(
+                            vreinterpretq_f64_f32(t1),
+                            vreinterpretq_f64_f32(t3),
+                        ));
+                        let c3 = vreinterpretq_f32_f64(vtrn2q_f64(
+                            vreinterpretq_f64_f32(t1),
+                            vreinterpretq_f64_f32(t3),
+                        ));
+                        vst1q_f32(target.add(channel * vector_frames + frame), c0);
+                        vst1q_f32(target.add((channel + 1) * vector_frames + frame), c1);
+                        vst1q_f32(target.add((channel + 2) * vector_frames + frame), c2);
+                        vst1q_f32(target.add((channel + 3) * vector_frames + frame), c3);
+                    } else {
+                        for offset in channel..inputs {
+                            for row in 0..4 {
+                                *target.add(offset * vector_frames + frame + row) =
+                                    *source.add((frame + row) * inputs + offset);
+                            }
+                        }
+                    }
+                }
             }
         }
         let zero = unsafe { vdupq_n_f32(0.0) };
         let bias = self.bias.as_deref();
         unsafe {
             let mut sums: Vec<float32x4_t> = vec![zero; groups];
+            let transposed_ptr = transposed.as_ptr();
+            let output_ptr = output.as_mut_ptr();
             for channel in 0..outputs {
                 if channel.is_multiple_of(32)
                     && cancellation.is_some_and(Cancellation::is_cancelled)
@@ -187,13 +229,14 @@ impl Affine {
                 }
                 sums.fill(zero);
                 let weights = self.matrix.row(channel);
+                debug_assert_eq!(weights.len(), inputs);
                 let mut k = 0;
                 while k + 4 <= inputs {
-                    let w0 = vdupq_n_f32(weights[k]);
-                    let w1 = vdupq_n_f32(weights[k + 1]);
-                    let w2 = vdupq_n_f32(weights[k + 2]);
-                    let w3 = vdupq_n_f32(weights[k + 3]);
-                    let base = transposed.as_ptr().add(k * vector_frames);
+                    let w0 = vdupq_n_f32(*weights.get_unchecked(k));
+                    let w1 = vdupq_n_f32(*weights.get_unchecked(k + 1));
+                    let w2 = vdupq_n_f32(*weights.get_unchecked(k + 2));
+                    let w3 = vdupq_n_f32(*weights.get_unchecked(k + 3));
+                    let base = transposed_ptr.add(k * vector_frames);
                     for group in 0..groups {
                         let offset = group * 4;
                         let p0 = vmulq_f32(vld1q_f32(base.add(offset)), w0);
@@ -207,8 +250,8 @@ impl Affine {
                     k += 4;
                 }
                 while k < inputs {
-                    let weight = vdupq_n_f32(weights[k]);
-                    let base = transposed.as_ptr().add(k * vector_frames);
+                    let weight = vdupq_n_f32(*weights.get_unchecked(k));
+                    let base = transposed_ptr.add(k * vector_frames);
                     for group in 0..groups {
                         let offset = group * 4;
                         let product = vmulq_f32(vld1q_f32(base.add(offset)), weight);
@@ -216,7 +259,7 @@ impl Affine {
                     }
                     k += 1;
                 }
-                let bias_value = bias.map(|values| vdupq_n_f32(values[channel]));
+                let bias_value = bias.map(|values| vdupq_n_f32(*values.get_unchecked(channel)));
                 let mut lanes = [0.0_f32; 4];
                 for group in 0..groups {
                     let mut sum = sums[group];
@@ -224,9 +267,11 @@ impl Affine {
                         sum = vaddq_f32(sum, bias_value);
                     }
                     vst1q_f32(lanes.as_mut_ptr(), sum);
-                    for (lane, value) in lanes.into_iter().enumerate() {
-                        output[(group * 4 + lane) * outputs + channel] = value;
-                    }
+                    let row = group * 4;
+                    output_ptr.add(row * outputs + channel).write(lanes[0]);
+                    output_ptr.add((row + 1) * outputs + channel).write(lanes[1]);
+                    output_ptr.add((row + 2) * outputs + channel).write(lanes[2]);
+                    output_ptr.add((row + 3) * outputs + channel).write(lanes[3]);
                 }
             }
         }
