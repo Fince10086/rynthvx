@@ -226,11 +226,6 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) {
     });
     toggle(
         ui,
-        crate::i18n::t("Auto Insert Anchor Points"),
-        &mut app.preferences.editor.auto_insert_anchor_points,
-    );
-    toggle(
-        ui,
         crate::i18n::t("Sync Parameters with Note Movement"),
         &mut app.preferences.sync_note_parameters,
     );
