@@ -1,5 +1,13 @@
 use std::{fmt, sync::Arc};
 
+#[cfg(target_arch = "aarch64")]
+use std::{arch::aarch64::*, cell::RefCell};
+
+#[cfg(target_arch = "aarch64")]
+thread_local! {
+    static INTEGER_SUMS: RefCell<Vec<i16>> = const { RefCell::new(Vec::new()) };
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MatrixError {
     InvalidShape,
@@ -67,14 +75,50 @@ struct IntegerMatrix {
 
 impl IntegerMatrix {
     fn frame(&self,input:&[f32],output:&mut[f32],accumulate:bool) {
-        let mut sums=vec![0_i16;self.stride];
-        for (&value,weights) in input.iter().zip(self.weights.chunks_exact(self.stride)) {
-            let value=quantize_input(value,self.input_scale);
-            for (sum,&weight) in sums.iter_mut().zip(weights) {
-                *sum=sum.saturating_add(rounded_product(weight,value));
-            }
+        #[cfg(target_arch = "aarch64")]
+        {
+            self.frame_neon(input, output, accumulate);
         }
-        self.scale(&sums,output,accumulate);
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut sums=vec![0_i16;self.stride];
+            for (&value,weights) in input.iter().zip(self.weights.chunks_exact(self.stride)) {
+                let value=quantize_input(value,self.input_scale);
+                for (sum,&weight) in sums.iter_mut().zip(weights) {
+                    *sum=sum.saturating_add(rounded_product(weight,value));
+                }
+            }
+            self.scale(&sums,output,accumulate);
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    fn frame_neon(&self,input:&[f32],output:&mut[f32],accumulate:bool) {
+        INTEGER_SUMS.with(|cell| {
+            let mut sums=cell.borrow_mut();
+            sums.clear();
+            sums.resize(self.stride,0);
+            for (&value,weights) in input.iter().zip(self.weights.chunks_exact(self.stride)) {
+                let value=unsafe { vdupq_n_s16(quantize_input(value,self.input_scale)) };
+                for (sum,weight) in sums.as_chunks_mut::<16>().0.iter_mut()
+                    .zip(weights.as_chunks::<16>().0.iter())
+                {
+                    unsafe {
+                        let low= vqaddq_s16(
+                            vld1q_s16(sum.as_ptr()),
+                            vqrdmulhq_s16(vld1q_s16(weight.as_ptr()),value),
+                        );
+                        let high= vqaddq_s16(
+                            vld1q_s16(sum.as_ptr().add(8)),
+                            vqrdmulhq_s16(vld1q_s16(weight.as_ptr().add(8)),value),
+                        );
+                        vst1q_s16(sum.as_mut_ptr(),low);
+                        vst1q_s16(sum.as_mut_ptr().add(8),high);
+                    }
+                }
+            }
+            self.scale(&sums,output,accumulate);
+        });
     }
 
     #[cfg(target_arch = "x86_64")]
@@ -224,6 +268,7 @@ fn quantize_input(value:f32,scale:f32)->i16 {
     (value*scale).round_ties_even().clamp(-32768.0,32767.0) as i16
 }
 
+#[cfg(not(target_arch = "aarch64"))]
 #[inline(always)]
 fn rounded_product(a:i16,b:i16)->i16 {
     ((i32::from(a)*i32::from(b)+0x4000)>>15) as i16

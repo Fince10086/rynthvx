@@ -61,6 +61,13 @@ impl Affine {
         output: &mut [f32],
         cancellation: Option<&Cancellation>,
     ) -> Result<(), MatrixError> {
+        #[cfg(target_arch = "aarch64")]
+        if !self.matrix.has_integer_execution() {
+            let frames = output.len() / self.output_channels();
+            if frames >= 4 {
+                return self.execute_block_neon(input, output, frames, cancellation);
+            }
+        }
         for (input, output) in input
             .chunks_exact(self.input_channels())
             .zip(output.chunks_exact_mut(self.output_channels()))
@@ -83,4 +90,129 @@ impl Affine {
         }
         Ok(())
     }
+    #[cfg(target_arch = "aarch64")]
+    fn execute_block_neon(
+        &self,
+        input: &[f32],
+        output: &mut [f32],
+        frames: usize,
+        cancellation: Option<&Cancellation>,
+    ) -> Result<(), MatrixError> {
+        use std::arch::aarch64::{
+            float32x4_t, vaddq_f32, vdupq_n_f32, vld1q_f32, vmulq_f32, vst1q_f32,
+        };
+
+        let inputs = self.input_channels();
+        let outputs = self.output_channels();
+        let vector_frames = frames / 4 * 4;
+        let groups = vector_frames / 4;
+        if groups == 0 {
+            return self.execute_block_scalar(input, output, cancellation);
+        }
+        // Transpose the input block to `[input_channel][frame]` so four frames
+        // are contiguous for the vector dot products below.
+        let mut transposed = vec![0.0_f32; inputs * vector_frames];
+        for frame in 0..vector_frames {
+            let source = &input[frame * inputs..(frame + 1) * inputs];
+            for (channel, &value) in source.iter().enumerate() {
+                transposed[channel * vector_frames + frame] = value;
+            }
+        }
+        let zero = unsafe { vdupq_n_f32(0.0) };
+        let bias = self.bias.as_deref();
+        unsafe {
+            let mut sums: Vec<float32x4_t> = vec![zero; groups];
+            for channel in 0..outputs {
+                if channel.is_multiple_of(32)
+                    && cancellation.is_some_and(Cancellation::is_cancelled)
+                {
+                    return Err(MatrixError::Cancelled);
+                }
+                sums.fill(zero);
+                let weights = self.matrix.row(channel);
+                let mut k = 0;
+                while k + 4 <= inputs {
+                    let w0 = vdupq_n_f32(weights[k]);
+                    let w1 = vdupq_n_f32(weights[k + 1]);
+                    let w2 = vdupq_n_f32(weights[k + 2]);
+                    let w3 = vdupq_n_f32(weights[k + 3]);
+                    let base = transposed.as_ptr().add(k * vector_frames);
+                    for group in 0..groups {
+                        let offset = group * 4;
+                        let p0 = vmulq_f32(vld1q_f32(base.add(offset)), w0);
+                        let p1 = vmulq_f32(vld1q_f32(base.add(vector_frames + offset)), w1);
+                        let p2 = vmulq_f32(vld1q_f32(base.add(2 * vector_frames + offset)), w2);
+                        let p3 = vmulq_f32(vld1q_f32(base.add(3 * vector_frames + offset)), w3);
+                        let sum = sums[group];
+                        let inner = vaddq_f32(vaddq_f32(p2, p1), vaddq_f32(p0, sum));
+                        sums[group] = vaddq_f32(p3, inner);
+                    }
+                    k += 4;
+                }
+                while k < inputs {
+                    let weight = vdupq_n_f32(weights[k]);
+                    let base = transposed.as_ptr().add(k * vector_frames);
+                    for group in 0..groups {
+                        let offset = group * 4;
+                        let product = vmulq_f32(vld1q_f32(base.add(offset)), weight);
+                        sums[group] = vaddq_f32(sums[group], product);
+                    }
+                    k += 1;
+                }
+                let bias_value = bias.map(|values| vdupq_n_f32(values[channel]));
+                let mut lanes = [0.0_f32; 4];
+                for group in 0..groups {
+                    let mut sum = sums[group];
+                    if let Some(bias_value) = bias_value {
+                        sum = vaddq_f32(sum, bias_value);
+                    }
+                    vst1q_f32(lanes.as_mut_ptr(), sum);
+                    for (lane, value) in lanes.into_iter().enumerate() {
+                        output[(group * 4 + lane) * outputs + channel] = value;
+                    }
+                }
+            }
+        }
+        // Remaining frames keep the scalar order and do not use vector lanes.
+        if vector_frames < frames {
+            let first = vector_frames * inputs;
+            let last = frames * inputs;
+            let out_first = vector_frames * outputs;
+            self.execute_block_scalar(&input[first..last], &mut output[out_first..], cancellation)?;
+        }
+        Ok(())
+    }
+
+    fn execute_block_scalar(
+        &self,
+        input: &[f32],
+        output: &mut [f32],
+        cancellation: Option<&Cancellation>,
+    ) -> Result<(), MatrixError> {
+        for (input, output) in input
+            .chunks_exact(self.input_channels())
+            .zip(output.chunks_exact_mut(self.output_channels()))
+        {
+            if cancellation.is_some_and(Cancellation::is_cancelled) {
+                return Err(MatrixError::Cancelled);
+            }
+            if self.matrix.integer_frame(input, output, false) {
+                if let Some(bias) = &self.bias {
+                    for (value, bias) in output.iter_mut().zip(bias.iter()) {
+                        *value += bias;
+                    }
+                }
+                continue;
+            }
+            for (channel, target) in output.iter_mut().enumerate() {
+                let mut value = baseline_dot(self.matrix.row(channel), input);
+                if let Some(bias) = &self.bias {
+                    value += bias[channel];
+                }
+                *target = value;
+            }
+        }
+        Ok(())
+    }
+
 }
