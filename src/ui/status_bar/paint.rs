@@ -146,7 +146,7 @@ fn pressed(input: &InputState, key: &str) -> bool {
     match key {
         "Ctrl" => input.modifiers.ctrl,
         "Shift" => input.modifiers.shift,
-        "Alt" | "Opt" => input.modifiers.alt,
+        "Alt" | "Opt" | "Option" => input.modifiers.alt,
         "Cmd" | "⌘" => input.modifiers.mac_cmd,
         "Drag" => input.pointer.primary_down() && input.pointer.is_decidedly_dragging(),
         "Double Click" => false,

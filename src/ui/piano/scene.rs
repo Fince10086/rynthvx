@@ -382,6 +382,7 @@ pub fn headers(app: &mut App, ui: &mut Ui, canvas: Rect, groups: &[SceneGroup]) 
                     GroupEdit::Move,
                     app.view.piano.beat_width,
                     false,
+                    ui.input(|i| i.modifiers),
                 );
             }
             response
@@ -437,6 +438,7 @@ pub fn headers(app: &mut App, ui: &mut Ui, canvas: Rect, groups: &[SceneGroup]) 
                         kind,
                         app.view.piano.beat_width,
                         false,
+                        ui.input(|i| i.modifiers),
                     );
                 }
             }

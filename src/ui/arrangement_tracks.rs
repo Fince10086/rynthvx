@@ -158,6 +158,7 @@ pub fn show(app: &mut App, ui: &mut Ui, timeline_left: f32, scroll: f32) {
             }
         }
         app.editor.selected_groups = selection;
+        app.editor.group_anchor = None;
         app.editor.group_focus = true;
         app.editor.track_focus = false;
         ui.painter().rect_filled(area, 0, ui.visuals().selection.bg_fill.gamma_multiply(0.3));
@@ -259,11 +260,19 @@ fn group(app: &mut App, ui: &mut Ui, body: Rect, track: &Track, reference: &Grou
     let split_context_id = Id::new(("group-split-position", reference.id));
     if response.clicked() || response.secondary_clicked() {
         app.commit_lyric();
-        let multiple=response.clicked() && ui.input(|i| i.modifiers.command || i.modifiers.shift);
-        if response.secondary_clicked() && app.editor.selected_groups.contains(&(track.id,reference.id)) {
-            app.editor.group_focus=true;
-        }else{
-            app.editor.select_group_clipboard(track.id,reference.id,multiple);
+        if response.secondary_clicked() && app.editor.selected_groups.contains(&(track.id, reference.id)) {
+            app.editor.group_focus = true;
+        } else if response.clicked() {
+            let modifiers = ui.input(|i| i.modifiers);
+            if modifiers.command {
+                app.editor.select_group_clipboard(track.id, reference.id, true);
+            } else if modifiers.shift {
+                app.editor.extend_group_selection(track.id, reference.id);
+            } else {
+                app.editor.select_group_clipboard(track.id, reference.id, false);
+            }
+        } else {
+            app.editor.select_group_clipboard(track.id, reference.id, false);
         }
         if response.secondary_clicked()
             && let Some(pointer) = response.interact_pointer_pos()
@@ -296,7 +305,17 @@ fn group(app: &mut App, ui: &mut Ui, body: Rect, track: &Track, reference: &Grou
         if response.hovered() || response.dragged() {
             let origin = ui.input(|input| input.pointer.press_origin()).unwrap_or(p);
             let resize = !matches!(kind_at(origin), GroupEdit::Move);
-            super::status_bar::target(ui, super::status_bar::Target::Group { resize });
+            let other_selected = app.editor.group_focus
+                && app.editor.selected_groups.iter().any(|(t, id)| *t != track.id || *id != reference.id);
+            super::status_bar::target(
+                ui,
+                super::status_bar::Target::Group {
+                    resize,
+                    rename: name_rect.contains(p),
+                    selected,
+                    other_selected,
+                },
+            );
         }
         response.clone().on_hover_cursor(match kind_at(p) {
             GroupEdit::Move => CursorIcon::Grab,
@@ -306,6 +325,7 @@ fn group(app: &mut App, ui: &mut Ui, body: Rect, track: &Track, reference: &Grou
     if response.drag_started_by(PointerButton::Primary)
         && let Some(origin) = ui.input(|i| i.pointer.press_origin())
     {
+        let modifiers = ui.input(|i| i.modifiers);
         group_edit::start(
             app,
             reference,
@@ -314,6 +334,7 @@ fn group(app: &mut App, ui: &mut Ui, body: Rect, track: &Track, reference: &Grou
             kind_at(origin),
             app.view.arrangement.beat_width,
             true,
+            modifiers,
         );
     }
     let split_at = ui.ctx().data(|d| d.get_temp::<i64>(split_context_id));

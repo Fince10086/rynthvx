@@ -3537,7 +3537,12 @@
     "Vocal export stopped unexpectedly": "Vocal export stopped unexpectedly",
     "Choose a .{extension} file for {label}.": "Choose a .{extension} file for {label}.",
     "No vocal notes found. For unlabelled MIDI or MusicXML, use Import and choose Voice for the melody.": "No vocal notes found. For unlabelled MIDI or MusicXML, use Import and choose Voice for the melody.",
-    "Vocal conversion failed: {}": "Vocal conversion failed: {}"
+    "Vocal conversion failed: {}": "Vocal conversion failed: {}",
+    "Deselect Group": "Deselect Group",
+    "Move without snapping": "Move without snapping",
+    "Duplicate and Move Group": "Duplicate and Move Group",
+    "Add Group to Selection": "Add Group to Selection",
+    "Extend Selection to This Group": "Extend Selection to This Group"
   },
   "locales": {
     "de-de": {
@@ -25698,7 +25703,12 @@
       "Vocal export stopped unexpectedly": "歌声导出意外停止",
       "Choose a .{extension} file for {label}.": "请为 {label} 选择 .{extension} 文件。",
       "No vocal notes found. For unlabelled MIDI or MusicXML, use Import and choose Voice for the melody.": "未找到歌声音符。对于无歌词的 MIDI 或 MusicXML，请在导入时将旋律指定为歌声轨道。",
-      "Vocal conversion failed: {}": "歌声转换失败：{}"
+      "Vocal conversion failed: {}": "歌声转换失败：{}",
+      "Deselect Group": "取消选择音符组",
+      "Move without snapping": "不对齐移动",
+      "Duplicate and Move Group": "复制并移动（默认链接音符组）",
+      "Add Group to Selection": "将音符组加入选择范围",
+      "Extend Selection to This Group": "将选择范围扩展至此音符组"
     },
     "zh-tw": {
       "Delete Voicebank...": "刪除聲庫...",
@@ -28162,7 +28172,12 @@
       "Vocal export stopped unexpectedly": "歌聲匯出意外停止",
       "Choose a .{extension} file for {label}.": "請為 {label} 選擇 .{extension} 檔案。",
       "No vocal notes found. For unlabelled MIDI or MusicXML, use Import and choose Voice for the melody.": "找不到歌聲音符。若 MIDI 或 MusicXML 無歌詞，請在匯入時將旋律指定為歌聲音軌。",
-      "Vocal conversion failed: {}": "歌聲轉換失敗：{}"
+      "Vocal conversion failed: {}": "歌聲轉換失敗：{}",
+      "Deselect Group": "取消選取音符組",
+      "Move without snapping": "不對齊移動",
+      "Duplicate and Move Group": "複製並移動（預設連結音符組）",
+      "Add Group to Selection": "將音符組加入選取範圍",
+      "Extend Selection to This Group": "將選取範圍擴展至此音符組"
     },
     "en-us": {
       "Delete Voicebank...": "Delete Voicebank...",

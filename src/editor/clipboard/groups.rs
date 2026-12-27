@@ -56,6 +56,45 @@ impl Editor {
             self.selected_groups.insert((track, reference));
         }
         self.group_focus = true;
+        self.group_anchor = Some((track, reference));
+    }
+    pub fn extend_group_selection(&mut self, track: EntityId, reference: EntityId) {
+        let mut order = Vec::new();
+        for track in &self.project.tracks {
+            if track.is_instrumental() {
+                continue;
+            }
+            let mut refs: Vec<_> = track.visible_references().collect();
+            refs.sort_by_key(|r| (r.blick_absolute_begin, r.id));
+            order.extend(refs.into_iter().map(|r| (track.id, r.id)));
+        }
+        let Some(target) = order.iter().position(|entry| *entry == (track, reference)) else {
+            self.select_group_clipboard(track, reference, false);
+            return;
+        };
+        let anchor = self
+            .group_anchor
+            .filter(|entry| order.contains(entry))
+            .or_else(|| {
+                self.reference.and_then(|id| {
+                    let entry = (self.track, id);
+                    (self.selected_groups.contains(&entry) && order.contains(&entry)).then_some(entry)
+                })
+            });
+        let Some(anchor) = anchor.and_then(|entry| order.iter().position(|item| *item == entry)) else {
+            self.select_group_clipboard(track, reference, false);
+            return;
+        };
+        self.finish();
+        let (start, end) = (anchor.min(target), anchor.max(target));
+        self.selected_groups = order[start..=end].iter().copied().collect();
+        self.track = track;
+        self.reference = Some(reference);
+        self.track_anchor = track;
+        self.track_focus = false;
+        self.group_focus = true;
+        self.selected.clear();
+        self.reconcile();
     }
     pub fn select_all_groups(&mut self) {
         let track = self.current_track();
@@ -67,6 +106,18 @@ impl Editor {
             })
             .map(|r| (self.track, r.id))
             .collect();
+        self.group_anchor = None;
+    }
+    pub(crate) fn adopt_group_track_voice(&mut self, id: EntityId, track_id: EntityId) {
+        let Some(source) = self.project.tracks.iter().find(|t| t.id == track_id).cloned() else {
+            return;
+        };
+        let Some(track) = self.project.tracks.iter_mut().find(|t| t.id == track_id) else {
+            return;
+        };
+        if let Some(reference) = track.groups.iter_mut().find(|r| r.id == id) {
+            adopt_track_voice(reference, &source);
+        }
     }
     pub fn delete_clipboard_groups(&mut self) {
         let selected = self.selected_groups.clone();
