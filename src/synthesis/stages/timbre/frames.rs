@@ -8,7 +8,7 @@ use crate::synthesis::{
 
 use super::TimbreNetwork;
 
-const BLOCK_FRAMES: usize = 256;
+const BLOCK_FRAMES: usize = 2048;
 
 struct FrameBlock {
     convolutional: Sequence,
