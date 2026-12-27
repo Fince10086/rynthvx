@@ -62,9 +62,12 @@ impl Affine {
         cancellation: Option<&Cancellation>,
     ) -> Result<(), MatrixError> {
         #[cfg(target_arch = "aarch64")]
-        if !self.matrix.has_integer_execution() {
+        {
             let frames = output.len() / self.output_channels();
             if frames >= 4 {
+                if self.matrix.has_integer_execution() {
+                    return self.execute_block_integer_neon(input, output, frames, cancellation);
+                }
                 return self.execute_block_neon(input, output, frames, cancellation);
             }
         }
@@ -90,6 +93,60 @@ impl Affine {
         }
         Ok(())
     }
+    #[cfg(target_arch = "aarch64")]
+    fn execute_block_integer_neon(
+        &self,
+        input: &[f32],
+        output: &mut [f32],
+        frames: usize,
+        cancellation: Option<&Cancellation>,
+    ) -> Result<(), MatrixError> {
+        let inputs = self.input_channels();
+        let outputs = self.output_channels();
+        let mut frame = 0;
+        while frames - frame >= 4 {
+            if frame.is_multiple_of(32) && cancellation.is_some_and(Cancellation::is_cancelled) {
+                return Err(MatrixError::Cancelled);
+            }
+            let block = &mut output[frame * outputs..(frame + 4) * outputs];
+            let (t0, rest) = block.split_at_mut(outputs);
+            let (t1, rest) = rest.split_at_mut(outputs);
+            let (t2, t3) = rest.split_at_mut(outputs);
+            let s = &input[frame * inputs..(frame + 4) * inputs];
+            let sources = [
+                &s[..inputs],
+                &s[inputs..2 * inputs],
+                &s[2 * inputs..3 * inputs],
+                &s[3 * inputs..],
+            ];
+            if self.matrix.integer_accumulate_four(sources, [t0, t1, t2, t3], false) {
+                if let Some(bias) = &self.bias {
+                    for row in 0..4 {
+                        let target = &mut output[(frame + row) * outputs..(frame + row + 1) * outputs];
+                        for (value, bias) in target.iter_mut().zip(bias.iter()) {
+                            *value += bias;
+                        }
+                    }
+                }
+            } else {
+                return self.execute_block_scalar(
+                    &input[frame * inputs..(frame + 4) * inputs],
+                    &mut output[frame * outputs..(frame + 4) * outputs],
+                    cancellation,
+                );
+            }
+            frame += 4;
+        }
+        if frame < frames {
+            self.execute_block_scalar(
+                &input[frame * inputs..frames * inputs],
+                &mut output[frame * outputs..frames * outputs],
+                cancellation,
+            )?;
+        }
+        Ok(())
+    }
+
     #[cfg(target_arch = "aarch64")]
     fn execute_block_neon(
         &self,

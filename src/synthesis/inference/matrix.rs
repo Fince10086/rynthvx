@@ -66,7 +66,8 @@ pub struct DenseMatrix {
 
 #[derive(Clone)]
 struct IntegerMatrix {
-    // Input-major, each input's outputs padded with zeros to `stride`.
+    // Block-major: each 16-output block stores all inputs contiguously,
+    // with outputs padded to `stride` by whole 16-lane blocks.
     weights: Arc<[i16]>,
     stride: usize,
     factors: Arc<[f32]>,
@@ -74,76 +75,271 @@ struct IntegerMatrix {
 }
 
 impl IntegerMatrix {
-    fn frame(&self,input:&[f32],output:&mut[f32],accumulate:bool) {
+    fn blocks(&self) -> usize {
+        self.stride / 16
+    }
+
+    fn frame(&self, input: &[f32], output: &mut [f32], accumulate: bool) {
         #[cfg(target_arch = "aarch64")]
         {
             self.frame_neon(input, output, accumulate);
         }
         #[cfg(not(target_arch = "aarch64"))]
         {
-            let mut sums=vec![0_i16;self.stride];
-            for (&value,weights) in input.iter().zip(self.weights.chunks_exact(self.stride)) {
-                let value=quantize_input(value,self.input_scale);
-                for (sum,&weight) in sums.iter_mut().zip(weights) {
-                    *sum=sum.saturating_add(rounded_product(weight,value));
+            let columns = self.weights.len() / self.stride;
+            let rows = self.factors.len();
+            for block in 0..self.blocks() {
+                let mut sums = [0_i16; 16];
+                let base = block * columns * 16;
+                for (input, &value) in input.iter().enumerate() {
+                    let value = quantize_input(value, self.input_scale);
+                    let weights = &self.weights[base + input * 16..base + input * 16 + 16];
+                    for lane in 0..16 {
+                        sums[lane] = sums[lane].saturating_add(rounded_product(weights[lane], value));
+                    }
+                }
+                let count = (rows - block * 16).min(16);
+                for lane in 0..count {
+                    let output_index = block * 16 + lane;
+                    let factor = self.factors[output_index];
+                    let sum = sums[lane] as f32;
+                    if accumulate {
+                        output[output_index] = sum.mul_add(factor, output[output_index]);
+                    } else {
+                        output[output_index] = sum * factor;
+                    }
                 }
             }
-            self.scale(&sums,output,accumulate);
         }
     }
 
     #[cfg(target_arch = "aarch64")]
-    fn frame_neon(&self,input:&[f32],output:&mut[f32],accumulate:bool) {
+    fn frame_neon(&self, input: &[f32], output: &mut [f32], accumulate: bool) {
+        let rows = self.factors.len();
         INTEGER_SUMS.with(|cell| {
-            let mut sums=cell.borrow_mut();
-            sums.clear();
-            sums.resize(self.stride,0);
-            for (&value,weights) in input.iter().zip(self.weights.chunks_exact(self.stride)) {
-                let value=unsafe { vdupq_n_s16(quantize_input(value,self.input_scale)) };
-                for (sum,weight) in sums.as_chunks_mut::<16>().0.iter_mut()
-                    .zip(weights.as_chunks::<16>().0.iter())
-                {
+            let columns = input.len();
+            let mut quantized = cell.borrow_mut();
+            if quantized.len() < columns {
+                quantized.resize(columns, 0);
+            }
+            for (slot, &value) in quantized[..columns].iter_mut().zip(input) {
+                *slot = quantize_input(value, self.input_scale);
+            }
+            let weights = self.weights.as_ptr();
+            for block in 0..self.blocks() {
+                let zero = unsafe { vdupq_n_s16(0) };
+                let mut low = zero;
+                let mut high = zero;
+                let base = unsafe { weights.add(block * columns * 16) };
+                for (input, &value) in quantized[..columns].iter().enumerate() {
                     unsafe {
-                        let low= vqaddq_s16(
-                            vld1q_s16(sum.as_ptr()),
-                            vqrdmulhq_s16(vld1q_s16(weight.as_ptr()),value),
-                        );
-                        let high= vqaddq_s16(
-                            vld1q_s16(sum.as_ptr().add(8)),
-                            vqrdmulhq_s16(vld1q_s16(weight.as_ptr().add(8)),value),
-                        );
-                        vst1q_s16(sum.as_mut_ptr(),low);
-                        vst1q_s16(sum.as_mut_ptr().add(8),high);
+                        let value = vdupq_n_s16(value);
+                        let weight = base.add(input * 16);
+                        low = vqaddq_s16(low, vqrdmulhq_s16(vld1q_s16(weight), value));
+                        high = vqaddq_s16(high, vqrdmulhq_s16(vld1q_s16(weight.add(8)), value));
+                    }
+                }
+                let mut sums = [0_i16; 16];
+                unsafe {
+                    vst1q_s16(sums.as_mut_ptr(), low);
+                    vst1q_s16(sums.as_mut_ptr().add(8), high);
+                }
+                let count = (rows - block * 16).min(16);
+                for lane in 0..count {
+                    let output_index = block * 16 + lane;
+                    let factor = self.factors[output_index];
+                    let sum = sums[lane] as f32;
+                    if accumulate {
+                        output[output_index] = sum.mul_add(factor, output[output_index]);
+                    } else {
+                        output[output_index] = sum * factor;
                     }
                 }
             }
-            self.scale(&sums,output,accumulate);
+        });
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    fn store_four_block(
+        &self,
+        block: usize,
+        sums: &[[i16; 16]; 4],
+        targets: &mut [&mut [f32]; 4],
+        accumulate: bool,
+    ) {
+        let rows = self.factors.len();
+        let count = (rows - block * 16).min(16);
+        for lane in 0..count {
+            let output_index = block * 16 + lane;
+            let factor = self.factors[output_index];
+            for frame in 0..4 {
+                let sum = sums[frame][lane] as f32;
+                let target = &mut *targets[frame];
+                if accumulate {
+                    target[output_index] = sum.mul_add(factor, target[output_index]);
+                } else {
+                    target[output_index] = sum * factor;
+                }
+            }
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    fn accumulate_four_neon(
+        &self, sources: [&[f32]; 4], targets: [&mut [f32]; 4], accumulate: bool,
+    ) {
+        let columns = self.weights.len() / self.stride;
+        INTEGER_SUMS.with(|cell| {
+            let mut quantized = cell.borrow_mut();
+            let needed = columns * 4;
+            if quantized.len() < needed {
+                quantized.resize(needed, 0);
+            }
+            for (frame, source) in sources.iter().enumerate() {
+                for (input, slot) in source
+                    .iter()
+                    .zip(quantized[frame * columns..(frame + 1) * columns].iter_mut())
+                {
+                    *slot = quantize_input(*input, self.input_scale);
+                }
+            }
+            let weights = self.weights.as_ptr();
+            let inputs = quantized.as_ptr();
+            let mut targets = targets;
+            let blocks = self.blocks();
+            let mut block = 0;
+            while block < blocks {
+                if block + 1 < blocks {
+                    let base0 = unsafe { weights.add(block * columns * 16) };
+                    let base1 = unsafe { base0.add(columns * 16) };
+                    let zero = unsafe { vdupq_n_s16(0) };
+                    let mut a0l = zero;
+                    let mut a0h = zero;
+                    let mut a1l = zero;
+                    let mut a1h = zero;
+                    let mut a2l = zero;
+                    let mut a2h = zero;
+                    let mut a3l = zero;
+                    let mut a3h = zero;
+                    let mut b0l = zero;
+                    let mut b0h = zero;
+                    let mut b1l = zero;
+                    let mut b1h = zero;
+                    let mut b2l = zero;
+                    let mut b2h = zero;
+                    let mut b3l = zero;
+                    let mut b3h = zero;
+                    for input in 0..columns {
+                        unsafe {
+                            let wa0 = vld1q_s16(base0.add(input * 16));
+                            let wa1 = vld1q_s16(base0.add(input * 16 + 8));
+                            let wb0 = vld1q_s16(base1.add(input * 16));
+                            let wb1 = vld1q_s16(base1.add(input * 16 + 8));
+                            let v0 = vdupq_n_s16(*inputs.add(input));
+                            a0l = vqaddq_s16(a0l, vqrdmulhq_s16(wa0, v0));
+                            a0h = vqaddq_s16(a0h, vqrdmulhq_s16(wa1, v0));
+                            b0l = vqaddq_s16(b0l, vqrdmulhq_s16(wb0, v0));
+                            b0h = vqaddq_s16(b0h, vqrdmulhq_s16(wb1, v0));
+                            let v1 = vdupq_n_s16(*inputs.add(columns + input));
+                            a1l = vqaddq_s16(a1l, vqrdmulhq_s16(wa0, v1));
+                            a1h = vqaddq_s16(a1h, vqrdmulhq_s16(wa1, v1));
+                            b1l = vqaddq_s16(b1l, vqrdmulhq_s16(wb0, v1));
+                            b1h = vqaddq_s16(b1h, vqrdmulhq_s16(wb1, v1));
+                            let v2 = vdupq_n_s16(*inputs.add(2 * columns + input));
+                            a2l = vqaddq_s16(a2l, vqrdmulhq_s16(wa0, v2));
+                            a2h = vqaddq_s16(a2h, vqrdmulhq_s16(wa1, v2));
+                            b2l = vqaddq_s16(b2l, vqrdmulhq_s16(wb0, v2));
+                            b2h = vqaddq_s16(b2h, vqrdmulhq_s16(wb1, v2));
+                            let v3 = vdupq_n_s16(*inputs.add(3 * columns + input));
+                            a3l = vqaddq_s16(a3l, vqrdmulhq_s16(wa0, v3));
+                            a3h = vqaddq_s16(a3h, vqrdmulhq_s16(wa1, v3));
+                            b3l = vqaddq_s16(b3l, vqrdmulhq_s16(wb0, v3));
+                            b3h = vqaddq_s16(b3h, vqrdmulhq_s16(wb1, v3));
+                        }
+                    }
+                    let mut sums0 = [[0_i16; 16]; 4];
+                    let mut sums1 = [[0_i16; 16]; 4];
+                    unsafe {
+                        vst1q_s16(sums0[0].as_mut_ptr(), a0l);
+                        vst1q_s16(sums0[0].as_mut_ptr().add(8), a0h);
+                        vst1q_s16(sums0[1].as_mut_ptr(), a1l);
+                        vst1q_s16(sums0[1].as_mut_ptr().add(8), a1h);
+                        vst1q_s16(sums0[2].as_mut_ptr(), a2l);
+                        vst1q_s16(sums0[2].as_mut_ptr().add(8), a2h);
+                        vst1q_s16(sums0[3].as_mut_ptr(), a3l);
+                        vst1q_s16(sums0[3].as_mut_ptr().add(8), a3h);
+                        vst1q_s16(sums1[0].as_mut_ptr(), b0l);
+                        vst1q_s16(sums1[0].as_mut_ptr().add(8), b0h);
+                        vst1q_s16(sums1[1].as_mut_ptr(), b1l);
+                        vst1q_s16(sums1[1].as_mut_ptr().add(8), b1h);
+                        vst1q_s16(sums1[2].as_mut_ptr(), b2l);
+                        vst1q_s16(sums1[2].as_mut_ptr().add(8), b2h);
+                        vst1q_s16(sums1[3].as_mut_ptr(), b3l);
+                        vst1q_s16(sums1[3].as_mut_ptr().add(8), b3h);
+                    }
+                    self.store_four_block(block, &sums0, &mut targets, accumulate);
+                    self.store_four_block(block + 1, &sums1, &mut targets, accumulate);
+                    block += 2;
+                    continue;
+                }
+                let zero = unsafe { vdupq_n_s16(0) };
+                let mut low = [zero; 4];
+                let mut high = [zero; 4];
+                let base = unsafe { weights.add(block * columns * 16) };
+                for input in 0..columns {
+                    unsafe {
+                        let weight = base.add(input * 16);
+                        let w0 = vld1q_s16(weight);
+                        let w1 = vld1q_s16(weight.add(8));
+                        for frame in 0..4 {
+                            let value = vdupq_n_s16(*inputs.add(frame * columns + input));
+                            low[frame] = vqaddq_s16(low[frame], vqrdmulhq_s16(w0, value));
+                            high[frame] = vqaddq_s16(high[frame], vqrdmulhq_s16(w1, value));
+                        }
+                    }
+                }
+                let mut sums = [[0_i16; 16]; 4];
+                for frame in 0..4 {
+                    unsafe {
+                        vst1q_s16(sums[frame].as_mut_ptr(), low[frame]);
+                        vst1q_s16(sums[frame].as_mut_ptr().add(8), high[frame]);
+                    }
+                }
+                self.store_four_block(block, &sums, &mut targets, accumulate);
+                block += 1;
+            }
         });
     }
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2,fma")]
-    unsafe fn frame_avx2(&self,input:&[f32],output:&mut[f32],accumulate:bool) {
+    unsafe fn frame_avx2(&self, input: &[f32], output: &mut [f32], accumulate: bool) {
         use std::arch::x86_64::*;
-        let mut sums=vec![0_i16;self.stride];
-        for (&value,weights) in input.iter().zip(self.weights.chunks_exact(self.stride)) {
-            let value=_mm256_set1_epi16(quantize_input(value,self.input_scale));
-            for (sum,weights) in sums.as_chunks_mut::<16>().0.iter_mut().zip(weights.as_chunks::<16>().0.iter()) {
-                unsafe {
-                    let product=_mm256_mulhrs_epi16(_mm256_loadu_si256(weights.as_ptr().cast()),value);
-                    let total=_mm256_adds_epi16(_mm256_loadu_si256(sum.as_ptr().cast()),product);
-                    _mm256_storeu_si256(sum.as_mut_ptr().cast(),total);
+        let columns = self.weights.len() / self.stride;
+        let rows = self.factors.len();
+        for block in 0..self.blocks() {
+            unsafe {
+                let mut sums = _mm256_setzero_si256();
+                let base = self.weights.as_ptr().add(block * columns * 16);
+                for (input, &value) in input.iter().enumerate() {
+                    let value = _mm256_set1_epi16(quantize_input(value, self.input_scale));
+                    let weights = _mm256_loadu_si256(base.add(input * 16).cast());
+                    sums = _mm256_adds_epi16(sums, _mm256_mulhrs_epi16(weights, value));
+                }
+                let mut lanes = [0_i16; 16];
+                _mm256_storeu_si256(lanes.as_mut_ptr().cast(), sums);
+                let count = (rows - block * 16).min(16);
+                for lane in 0..count {
+                    let output_index = block * 16 + lane;
+                    let factor = self.factors[output_index];
+                    let sum = lanes[lane] as f32;
+                    if accumulate {
+                        output[output_index] = sum.mul_add(factor, output[output_index]);
+                    } else {
+                        output[output_index] = sum * factor;
+                    }
                 }
             }
-        }
-        self.scale(&sums,output,accumulate);
-    }
-
-    #[inline(always)]
-    fn scale(&self,sums:&[i16],output:&mut[f32],accumulate:bool) {
-        for ((target,&sum),&factor) in output.iter_mut().zip(sums).zip(self.factors.iter()) {
-            if accumulate {*target=(sum as f32).mul_add(factor,*target);}
-            else {*target=(sum as f32)*factor;}
         }
     }
 }
@@ -214,10 +410,14 @@ impl DenseMatrix {
             let input_scale=2.0_f32.powi(input_exponent);
             let stride=rows.next_multiple_of(16);
             let mut weights=vec![0_i16;columns.checked_mul(stride).ok_or(MatrixError::InvalidShape)?];
-            for output in 0..rows {for input in 0..columns {
-                let index=(input*rows+output)*bytes;
-                weights[input*stride+output]=i16::from_le_bytes([values[index],values[index+1]]);
-            }}
+            for output in 0..rows {
+                let block = output / 16;
+                let lane = output % 16;
+                for input in 0..columns {
+                    let index=(input*rows+output)*bytes;
+                    weights[(block*columns+input)*16+lane]=i16::from_le_bytes([values[index],values[index+1]]);
+                }
+            }
             Some(IntegerMatrix {weights:weights.into(),stride,input_scale,
                 factors:scales.iter().map(|scale| scale/input_scale).collect()})
         } else {None};
@@ -256,6 +456,26 @@ impl DenseMatrix {
         }
         integer.frame(input,output,accumulate);
         true
+    }
+
+    pub(super) fn integer_accumulate_four(
+        &self, sources: [&[f32]; 4], targets: [&mut [f32]; 4], accumulate: bool,
+    ) -> bool {
+        let Some(integer) = &self.integer else { return false };
+        #[cfg(target_arch = "aarch64")]
+        {
+            integer.accumulate_four_neon(sources, targets, accumulate);
+            true
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let [s0, s1, s2, s3] = sources;
+            let [t0, t1, t2, t3] = targets;
+            for (source, target) in [(s0, t0), (s1, t1), (s2, t2), (s3, t3)] {
+                if !self.integer_frame(source, target, accumulate) { return false; }
+            }
+            true
+        }
     }
 
     pub(super) fn row(&self, output: usize) -> &[f32] {
