@@ -3542,7 +3542,12 @@
     "Move without snapping": "Move without snapping",
     "Duplicate and Move Group": "Duplicate and Move Group",
     "Add Group to Selection": "Add Group to Selection",
-    "Extend Selection to This Group": "Extend Selection to This Group"
+    "Extend Selection to This Group": "Extend Selection to This Group",
+    "Box-select Control Points": "Box-select Control Points",
+    "Box-select Time Range": "Box-select Time Range",
+    "Move Control Points Vertically": "Move Control Points Vertically",
+    "Move Control Points Horizontally": "Move Control Points Horizontally",
+    "Move Control Points Slowly": "Move Control Points Slowly"
   },
   "locales": {
     "de-de": {
@@ -25708,7 +25713,12 @@
       "Move without snapping": "不对齐移动",
       "Duplicate and Move Group": "复制并移动（默认链接音符组）",
       "Add Group to Selection": "将音符组加入选择范围",
-      "Extend Selection to This Group": "将选择范围扩展至此音符组"
+      "Extend Selection to This Group": "将选择范围扩展至此音符组",
+      "Box-select Control Points": "框选控制点",
+      "Box-select Time Range": "框选时间范围",
+      "Move Control Points Vertically": "垂直移动控制点",
+      "Move Control Points Horizontally": "水平移动控制点",
+      "Move Control Points Slowly": "缓慢移动"
     },
     "zh-tw": {
       "Delete Voicebank...": "刪除聲庫...",
@@ -28177,7 +28187,12 @@
       "Move without snapping": "不對齊移動",
       "Duplicate and Move Group": "複製並移動（預設連結音符組）",
       "Add Group to Selection": "將音符組加入選取範圍",
-      "Extend Selection to This Group": "將選取範圍擴展至此音符組"
+      "Extend Selection to This Group": "將選取範圍擴展至此音符組",
+      "Box-select Control Points": "框選控制點",
+      "Box-select Time Range": "框選時間範圍",
+      "Move Control Points Vertically": "垂直移動控制點",
+      "Move Control Points Horizontally": "水平移動控制點",
+      "Move Control Points Slowly": "緩慢移動"
     },
     "en-us": {
       "Delete Voicebank...": "Delete Voicebank...",

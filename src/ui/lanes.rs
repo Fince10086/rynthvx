@@ -94,9 +94,6 @@ pub fn show(app: &mut App, ui: &mut Ui, id: u64) {
         Sense::click_and_drag(),
     );
     if response.clicked() || response.drag_started() || response.secondary_clicked(){app.editor.track_focus=false;}
-    if response.hovered() || response.dragged() {
-        super::status_bar::target(ui, super::status_bar::Target::Parameter { points: lane.tool == CurveTool::Point });
-    }
     scroll(ui, &response, canvas, &mut app.view.piano,10.0..=500.0, &app.preferences.editor);
     let pan=app.view_pan.drag(ui,super::view_pan::Target::Parameter(id),canvas,
         app.gesture.is_none() && app.group_gesture.is_none());
@@ -345,6 +342,20 @@ pub fn show(app: &mut App, ui: &mut Ui, id: u64) {
     }
     if lane.tool == CurveTool::Point && response.drag_stopped_by(PointerButton::Primary) {
         selection::finish_drag(app,true);
+    }
+    if response.hovered() || response.dragged() || app.parameter_lane.drag.is_some() {
+        let point_drag = app.parameter_lane.drag.is_some();
+        let marquee = matches!(app.gesture, Some(crate::ui::piano::Gesture::Parameter { .. })) && !point_drag;
+        let pointer = ui.ctx().pointer_hover_pos()
+            .or_else(|| ui.input(|i| i.pointer.interact_pos()));
+        let control_point = lane.tool == CurveTool::Point
+            && !marquee
+            && (point_drag
+                || pointer.is_some_and(|p| group_clip.contains(p) && nearest(p, app).is_some()));
+        super::status_bar::target(ui, super::status_bar::Target::Parameter {
+            points: lane.tool == CurveTool::Point,
+            control_point,
+        });
     }
     if app.preferences.graph_coordinate_entry
         && app.gesture.is_none()
