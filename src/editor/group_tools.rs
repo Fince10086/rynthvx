@@ -2,7 +2,7 @@
 use super::{clipboard::curves::shift_control, tracks::renew_group, Editor};
 use crate::model::*;
 use crate::synthesis::voice::{VoiceFamily, VoiceRevision};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Reference `extra` keys that make up a voice preset (voice parameters and style).
 pub const VOICE_PRESET_KEYS: [&str; 3] = ["voice", "voicePresetName", "rynthvExperiments"];
@@ -49,6 +49,22 @@ impl Editor {
             .filter(|r| r.group_id == reference.group_id)
             .count()
             > 1
+    }
+    /// Group ids shared by the currently selected groups' linked references.
+    /// Used to mark every linked group while any one of them is selected.
+    pub fn selected_group_link_ids(&self) -> BTreeSet<String> {
+        let selected: Vec<EntityId> = if self.group_focus {
+            self.selected_groups.iter().map(|(_, id)| *id).collect()
+        } else {
+            self.reference.into_iter().collect()
+        };
+        selected
+            .into_iter()
+            .filter_map(|id| {
+                let (_, reference) = self.reference_by_id(id)?;
+                self.is_group_linked(id).then(|| reference.group_id.clone())
+            })
+            .collect()
     }
     /// References a group command applies to: the whole group selection when the
     /// clicked group is part of it, otherwise only the clicked group.
