@@ -86,15 +86,33 @@ impl Editor {
     }
 
     pub fn duplicate_tracks(&mut self, unlinked: bool) {
-        let selected: Vec<_> = self
+        let ids: Vec<_> = self
             .project
             .tracks
             .iter()
             .filter(|t| self.selected_tracks.contains(&t.id))
-            .cloned()
+            .map(|t| t.id)
             .collect();
-        if selected.is_empty() {
+        if ids.is_empty() {
             return;
+        }
+        self.begin(if unlinked {
+            "Duplicate Track (Unlinked)"
+        } else {
+            "Duplicate Track"
+        });
+        if !unlinked {
+            for &id in &ids {
+                let main_ref = self
+                    .project
+                    .tracks
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.main_ref.id);
+                if let Some(main_ref) = main_ref {
+                    self.prepare_group_edit(main_ref);
+                }
+            }
         }
         let originals: BTreeMap<_, _> = self
             .project
@@ -103,11 +121,13 @@ impl Editor {
             .chain(self.project.tracks.iter().map(|t| &t.main_group))
             .map(|g| (g.uuid.clone(), g.clone()))
             .collect();
-        self.begin(if unlinked {
-            "Duplicate Track (Unlinked)"
-        } else {
-            "Duplicate Track"
-        });
+        let selected: Vec<_> = self
+            .project
+            .tracks
+            .iter()
+            .filter(|t| ids.contains(&t.id))
+            .cloned()
+            .collect();
         let mut added = BTreeSet::new();
         for source in selected {
             let mut copy = source.clone();
@@ -201,3 +221,4 @@ pub(super) fn renew_group(group: &mut Group) {
         note.renew_identity();
     }
 }
+
